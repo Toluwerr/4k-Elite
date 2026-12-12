@@ -1861,6 +1861,177 @@ void main(){
       }
 
       let restorePreview, previewStrength
+      const projectionResidual = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D source;
+uniform sampler2D reconstructed;
+uniform int factor;
+uniform float amount;
+out vec4 color;
+void main(){
+ ivec2 p=ivec2(gl_FragCoord.xy),size=textureSize(source,0);
+ if(any(greaterThanEqual(p,size))||any(notEqual(textureSize(reconstructed,0),size*factor))){
+  color=vec4(vec3(128./255.),1.);
+  return;
+ }
+ vec3 original=texelFetch(source,p,0).rgb,mean=vec3(0),gradient=vec3(0);
+ for(int j=0;j<4;j++)for(int i=0;i<4;i++){
+  if(i>=factor||j>=factor)continue;
+  ivec2 q=p*factor+ivec2(i,j);
+  q.y=size.y*factor-1-q.y;
+  mean+=texelFetch(reconstructed,q,0).rgb;
+ }
+ mean/=float(factor*factor);
+ for(int k=0;k<4;k++){
+  ivec2 offset=k==0?ivec2(-1,0):k==1?ivec2(1,0):k==2?ivec2(0,-1):ivec2(0,1);
+  gradient=max(gradient,abs(original-texelFetch(source,clamp(p+offset,ivec2(0),size-1),0).rgb));
+ }
+ float edge=max(gradient.r,max(gradient.g,gradient.b));
+ float gate=1.-clamp((edge-.06)/.22,0.,1.);
+ vec3 residual=clamp(original-mean,vec3(-.06),vec3(.06))*gate*amount;
+ color=vec4((128.+residual*2000.)/255.,1.);
+}`
+      const projectionApply = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D reconstructed;
+uniform sampler2D correction;
+out vec4 color;
+void main(){
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ vec2 size=vec2(textureSize(reconstructed,0));
+ vec2 uv=vec2(gl_FragCoord.x,size.y-gl_FragCoord.y)/size;
+ vec3 residual=(texture(correction,uv).rgb*255.-128.)*.0005;
+ color=vec4(clamp(texelFetch(reconstructed,p,0).rgb+.8*residual,0.,1.),1.);
+}`
+
+      let backProjector, projectionUnavailable = false
+      function createBackProjector(gpu) {
+        const programs = [], textures = []
+        let framebuffer, dimensions = ''
+        function dispose() {
+          for (const p of programs) gpu.deleteProgram(p)
+          for (const t of textures) gpu.deleteTexture(t)
+          if (framebuffer) gpu.deleteFramebuffer(framebuffer)
+        }
+        function compile(fragmentCode) {
+          const p = gpu.createProgram()
+          if (!p) throw Error('Projection program unavailable.')
+          programs.push(p)
+          for (const [type, code] of [[gpu.VERTEX_SHADER, vertex], [gpu.FRAGMENT_SHADER, fragmentCode]]) {
+            const shader = gpu.createShader(type)
+            if (!shader) throw Error('Projection shader unavailable.')
+            try {
+              gpu.shaderSource(shader, code)
+              gpu.compileShader(shader)
+              if (!gpu.getShaderParameter(shader, gpu.COMPILE_STATUS))
+                throw Error(gpu.getShaderInfoLog(shader) || 'Projection shader failed.')
+              gpu.attachShader(p, shader)
+            } finally {
+              gpu.deleteShader(shader)
+            }
+          }
+          gpu.linkProgram(p)
+          if (!gpu.getProgramParameter(p, gpu.LINK_STATUS)) throw Error('Projection program failed.')
+          return p
+        }
+        try {
+          const residual = compile(projectionResidual), apply = compile(projectionApply)
+          for (const unit of [3, 4]) {
+            const texture = gpu.createTexture()
+            if (!texture) throw Error('Projection texture unavailable.')
+            textures.push(texture)
+            gpu.activeTexture(gpu.TEXTURE0 + unit)
+            gpu.bindTexture(gpu.TEXTURE_2D, texture)
+            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_MIN_FILTER, unit === 4 ? gpu.LINEAR : gpu.NEAREST)
+            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_MAG_FILTER, unit === 4 ? gpu.LINEAR : gpu.NEAREST)
+            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_WRAP_S, gpu.CLAMP_TO_EDGE)
+            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_WRAP_T, gpu.CLAMP_TO_EDGE)
+          }
+          framebuffer = gpu.createFramebuffer()
+          if (!framebuffer) throw Error('Projection framebuffer unavailable.')
+          gpu.useProgram(residual)
+          gpu.uniform1i(gpu.getUniformLocation(residual, 'source'), 0)
+          gpu.uniform1i(gpu.getUniformLocation(residual, 'reconstructed'), 3)
+          const factorUniform = gpu.getUniformLocation(residual, 'factor')
+          const amountUniform = gpu.getUniformLocation(residual, 'amount')
+          gpu.useProgram(apply)
+          gpu.uniform1i(gpu.getUniformLocation(apply, 'reconstructed'), 3)
+          gpu.uniform1i(gpu.getUniformLocation(apply, 'correction'), 4)
+          if (gpu.getError() !== gpu.NO_ERROR) throw Error('Projection setup failed.')
+          function draw(w, h, factor, amount) {
+            const W = w * factor, H = h * factor, key = W + 'x' + H + '/' + factor
+            if (dimensions !== key) {
+              for (let i = 0; i < 2; i++) {
+                gpu.activeTexture(gpu.TEXTURE0 + 3 + i)
+                gpu.bindTexture(gpu.TEXTURE_2D, textures[i])
+                gpu.texImage2D(gpu.TEXTURE_2D, 0, gpu.RGBA8, i ? w : W, i ? h : H, 0, gpu.RGBA, gpu.UNSIGNED_BYTE, null)
+              }
+              gpu.bindFramebuffer(gpu.FRAMEBUFFER, framebuffer)
+              gpu.framebufferTexture2D(gpu.FRAMEBUFFER, gpu.COLOR_ATTACHMENT0, gpu.TEXTURE_2D, textures[1], 0)
+              if (gpu.checkFramebufferStatus(gpu.FRAMEBUFFER) !== gpu.FRAMEBUFFER_COMPLETE)
+                throw Error('Projection framebuffer incomplete.')
+              gpu.bindFramebuffer(gpu.FRAMEBUFFER, null)
+              dimensions = key
+            }
+            for (let pass = 0; pass < 2; pass++) {
+              gpu.bindFramebuffer(gpu.FRAMEBUFFER, null)
+              gpu.activeTexture(gpu.TEXTURE3)
+              gpu.bindTexture(gpu.TEXTURE_2D, textures[0])
+              gpu.copyTexSubImage2D(gpu.TEXTURE_2D, 0, 0, 0, 0, 0, W, H)
+              gpu.bindFramebuffer(gpu.FRAMEBUFFER, framebuffer)
+              gpu.viewport(0, 0, w, h)
+              gpu.useProgram(residual)
+              gpu.uniform1i(factorUniform, factor)
+              gpu.uniform1f(amountUniform, amount)
+              gpu.drawArrays(gpu.TRIANGLES, 0, 3)
+              gpu.bindFramebuffer(gpu.FRAMEBUFFER, null)
+              gpu.viewport(0, 0, W, H)
+              gpu.useProgram(apply)
+              gpu.drawArrays(gpu.TRIANGLES, 0, 3)
+              if (gpu.getError() !== gpu.NO_ERROR || gpu.isContextLost()) throw Error('Projection rendering failed.')
+            }
+          }
+          return { draw, dispose }
+        } catch (error) {
+          dispose()
+          throw error
+        }
+      }
+
+      function refineProjection(src, controls, reconstruction) {
+        if (projectionUnavailable || reconstruction) return
+        const w = src.videoWidth || src.displayWidth || src.width
+        const h = src.videoHeight || src.displayHeight || src.height
+        if (!w || !h || (src.visibleRect && (src.visibleRect.width !== w || src.visibleRect.height !== h))) return
+        const factor = frame.width / w
+        if (!Number.isInteger(factor) || factor < 2 || factor > 4 || frame.height !== h * factor) return
+        const amount = 1 - clamp(controls[2], 0, 1)
+        if (amount < .01) return
+        let failed = false
+        try {
+          backProjector ??= createBackProjector(gl)
+          backProjector.draw(w, h, factor, amount)
+        } catch (error) {
+          failed = true
+          projectionUnavailable = true
+          backProjector?.dispose()
+          backProjector = null
+          console.warn('Back-projection disabled:', error)
+        } finally {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+          gl.useProgram(program)
+          gl.activeTexture(gl.TEXTURE0)
+          gl.viewport(0, 0, frame.width, frame.height)
+        }
+        if (failed && !gl.isContextLost()) {
+          for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++) {}
+          gl.drawArrays(gl.TRIANGLES, 0, 3)
+          if (gl.getError() !== gl.NO_ERROR) throw Error('The graphics device could not process this frame.')
+        }
+      }
+
       function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100), reconstruction = null) {
         const strength = $('compression').value / 100
         if (src === video && strength) {
@@ -1910,6 +2081,7 @@ void main(){
         gl.uniform3f(settingsUniform, ...controls)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         if (gl.getError() !== gl.NO_ERROR) throw Error('The graphics device could not process this frame.')
+        refineProjection(src, controls, reconstruction)
       }
       const bytes = (...a) => Uint8Array.of(...a),
         str = (s) => new TextEncoder().encode(s),
