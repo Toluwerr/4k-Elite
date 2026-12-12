@@ -6,696 +6,157 @@
     <meta name="theme-color" content="#101112" />
     <title>4K Elite</title>
     <style>
-      * {
-        box-sizing: border-box;
-      }
       :root {
         color-scheme: dark;
         --bg: #101112;
         --panel: #18191b;
-        --border: #2c2e30;
+        --raised: #242628;
+        --hover: #ffffff0d;
+        --selected: #ffffff17;
+        --border: #ffffff14;
         --fg: #f5f6f7;
         --low: #a2a5a9;
         --accent: #c5f681;
-        --radius: 18px;
+        --radius: 8px;
       }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
       body {
         margin: 0;
         background: var(--bg);
         color: var(--fg);
-        font:
-          14px/1.5 -apple-system,
-          BlinkMacSystemFont,
-          'Segoe UI',
-          Arial,
-          sans-serif;
+        font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
         -webkit-font-smoothing: antialiased;
+        min-height: 100dvh;
+        display: grid;
+        grid-template-rows: 52px minmax(0, 1fr) 32px;
       }
-      button,
-      select,
-      a {
-        color: inherit;
-        font: inherit;
-        cursor: pointer;
-        border: 0;
-        text-decoration: none;
-      }
-      button,
-      a,
-      .row,
-      .group,
-      header,
-      footer,
-      .bar,
-      .tools,
-      .switch,
-      .line {
-        display: flex;
-        align-items: center;
-      }
-      button,
-      a {
+      button, select, a { color: inherit; font: inherit; cursor: pointer; border: 0; text-decoration: none; }
+      button, a, .row, .group, header, footer, .bar, .tools, .line { display: flex; align-items: center; }
+      button, a {
         background: transparent;
         justify-content: center;
-        padding: 0;
-        gap: 9px;
-        font-weight: 550;
-        border-radius: 10px;
-        transition:
-          background 0.18s,
-          color 0.18s,
-          opacity 0.18s;
-      }
-      button:not(:disabled):hover,
-      a:hover {
-        background: #ffffff12;
-      }
-      button:disabled,
-      input:disabled,
-      select:disabled {
-        cursor: default;
-        opacity: 0.42;
-      }
-      button:focus-visible,
-      a:focus-visible,
-      input:focus-visible,
-      select:focus-visible {
-        outline: 2px solid var(--accent);
-        outline-offset: 3px;
-      }
-      [hidden] {
-        display: none !important;
-      }
-      svg {
-        width: 19px;
-        height: 19px;
-        fill: none;
-        stroke: currentColor;
-        stroke-width: 1.7;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-        flex: none;
-      }
-      header,
-      main,
-      footer {
-        width: min(1440px, 93%);
-        margin: auto;
-      }
-      header,
-      footer,
-      .row,
-      .bar {
-        justify-content: space-between;
-      }
-      header {
-        height: 92px;
-      }
-      .brand {
-        display: flex;
-        gap: 10px;
-        align-items: center;
-        font-size: 22px;
-        font-weight: 700;
-        letter-spacing: -1px;
-      }
-      .brand svg {
-        fill: var(--accent);
-        stroke: none;
-        width: 34px;
-        height: 32px;
-      }
-      .brand b {
-        font-weight: 400;
-        margin-left: 1px;
-        color: #d3d6d8;
-      }
-      .icon {
-        width: 36px;
-        height: 36px;
-        flex: none;
-        color: #c9cccf;
-      }
-      .group,
-      .tools {
-        gap: 10px;
-        min-width: 0;
-      }
-      #open {
-        padding: 9px 14px;
-        background: #27292b;
-        border: 1px solid #353739;
-      }
-      #open:hover {
-        background: #35383b;
-      }
-      main {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 324px;
-        gap: 18px;
-      }
-      main > section,
-      aside,
-      dialog {
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--panel);
-      }
-      main > section {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-        overflow: hidden;
-      }
-      aside {
-        padding: 23px;
-        display: flex;
-        flex-direction: column;
-      }
-      .bar {
-        padding: 12px 17px;
-        min-height: 62px;
+        padding: 0 10px;
         gap: 8px;
-      }
-      #filename {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        font-weight: 550;
-        letter-spacing: -0.2px;
-      }
-      #spec,
-      .muted,
-      footer,
-      small {
-        font-size: 12px;
-        color: var(--low);
-        font-weight: 400;
-      }
-      #spec {
-        flex: none;
-      }
-      .tools {
-        gap: 5px;
-        flex: none;
-      }
-      #zoom {
-        height: 34px;
-        font-size: 12px;
-        min-width: 46px;
-        background: #292b2e;
-      }
-      #zoom[aria-pressed='true'] {
-        color: var(--accent);
-      }
-      #stage {
-        flex: 1;
-        min-height: 340px;
-        position: relative;
-        overflow: hidden;
-        background: #08090a;
-        isolation: isolate;
-        display: grid;
-        place-items: center;
-      }
-      #art,
-      #drop,
-      #view,
-      .plane,
-      video,
-      #frame,
-      #split {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-      }
-      #drop {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-direction: column;
-        padding-bottom: 4%;
-        cursor: pointer;
-      }
-      #drop.over,
-      #stage.over {
-        box-shadow: inset 0 0 0 2px var(--accent);
-      }
-      #art {
-        pointer-events: none;
-      }
-      #drop h1 {
-        margin: 0 0 7px;
-        font-size: clamp(25px, 2.6vw, 39px);
-        font-weight: 550;
-        letter-spacing: -1.6px;
-        line-height: 1.25;
-      }
-      #drop p {
-        margin: 0 0 24px;
-        color: #acb0b4;
-        font-size: 14px;
-      }
-      #browse {
-        background: #f4f5f6;
-        color: #111;
-        padding: 12px 21px;
-        border-radius: 12px;
-      }
-      #browse:hover {
-        background: #dfe3e5;
-      }
-      #view {
-        touch-action: none;
-        overflow: hidden;
-        margin: auto;
-      }
-      #view.zoomed {
-        cursor: grab;
-      }
-      .plane {
-        transform-origin: 0 0;
-      }
-      video,
-      #frame {
-        object-fit: fill;
-        display: block;
-      }
-      #mask {
-        position: absolute;
-        inset: 0;
-        clip-path: inset(0 0 0 50%);
-      }
-      #split {
-        appearance: none;
-        opacity: 0;
-        cursor: ew-resize;
-        margin: 0;
-        touch-action: none;
-      }
-      .zoomed #split {
-        width: 38px;
-        left: calc(var(--pos) - 19px);
-      }
-      #divider {
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        left: var(--pos);
-        background: #fff;
-        width: 1.5px;
-        pointer-events: none;
-        box-shadow: 0 0 3px #0009;
-      }
-      #divider span {
-        position: absolute;
-        left: 50%;
-        top: 50%;
-        transform: translate(-50%, -50%);
-        background: white;
-        color: #111;
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
-        display: grid;
-        place-items: center;
-        box-shadow: 0 1px 6px #0005;
-      }
-      #view:has(#split:focus-visible) #divider span {
-        outline: 3px solid var(--accent);
-      }
-      .tag {
-        position: absolute;
-        top: 12px;
-        left: 12px;
-        font-size: 11px;
-        padding: 4px 9px;
-        background: #101113cc;
-        border-radius: 6px;
-        pointer-events: none;
-      }
-      .tag.right {
-        left: auto;
-        right: 12px;
-      }
-      .controls {
-        padding: 14px 18px 12px;
-        display: grid;
-        gap: 9px;
-      }
-      .controls .row {
-        gap: 12px;
-      }
-      .time,
-      output,
-      #progressText {
-        font:
-          12px ui-monospace,
-          Consolas,
-          monospace;
-        font-variant-numeric: tabular-nums;
-      }
-      #end {
-        color: var(--low);
-      }
-      #note {
-        overflow-wrap: anywhere;
-        color: var(--low);
-        font-size: 12px;
-        text-align: right;
-        margin-left: auto;
-      }
-      #note.error {
-        color: #ffafa4;
-      }
-      h2 {
-        font-size: 18px;
-        margin: 0;
-        font-weight: 600;
-        letter-spacing: -0.45px;
-      }
-      aside h2 {
-        margin-bottom: 20px;
-      }
-      .line {
-        justify-content: space-between;
-        gap: 14px;
-        min-height: 40px;
-      }
-      .line + .line {
-        margin-top: 9px;
-      }
-      select {
-        background: #242628;
-        border: 1px solid #343639;
-        padding: 8px 30px 8px 11px;
-        appearance: none;
-        border-radius: 9px;
-        width: 150px;
-        font-size: 13px;
-      }
-      .select {
-        position: relative;
-        display: flex;
-        align-items: center;
-      }
-      .select svg {
-        position: absolute;
-        right: 10px;
-        pointer-events: none;
-        width: 15px;
-      }
-      #resolution {
-        font-variant-numeric: tabular-nums;
-        letter-spacing: 0.1px;
-        font-weight: 550;
-      }
-      hr {
-        border: 0;
-        border-top: 1px solid var(--border);
-        margin: 21px 0;
-      }
-      fieldset {
-        padding: 0;
-        border: 0;
-        margin: 0;
-        min-width: 0;
-      }
-      #tune {
-        color: var(--accent);
-        font-size: 12px;
-        padding: 6px 4px;
-      }
-      #reset {
-        color: var(--low);
-        font-size: 12px;
-        padding: 6px 8px;
-        margin-right: -7px;
-      }
-      label.tune {
-        display: block;
-        margin-top: 17px;
-      }
-      output {
-        color: #dfe2e4;
-      }
-      input[type='range'] {
-        appearance: none;
-        display: block;
-        background: linear-gradient(90deg, var(--track, var(--accent)) var(--pct), #3a3c40 var(--pct)) no-repeat
-          center / 100% 4px;
-        width: 100%;
-        height: 20px;
-        margin: 6px 0 0;
-        cursor: pointer;
-        border-radius: 4px;
-      }
-      input[type='range']::-webkit-slider-thumb {
-        appearance: none;
-        width: 7px;
-        height: 17px;
-        background: #f5f6f7;
-        border-radius: 4px;
-        box-shadow: 0 1px 4px #0007;
-      }
-      input[type='range']::-moz-range-thumb {
-        width: 7px;
-        height: 17px;
-        background: #f5f6f7;
-        border: 0;
-        border-radius: 4px;
-      }
-      #seek {
-        margin: 0;
-        --track: #f0f1f1;
-      }
-      .switch {
-        appearance: none;
-        width: 36px;
-        height: 21px;
-        background: #414346;
-        border-radius: 20px;
-        padding: 3px;
-        margin: 0;
-        cursor: pointer;
-        transition: background 0.15s;
-      }
-      .switch:before {
-        content: '';
-        background: #fff;
-        width: 15px;
-        height: 15px;
-        border-radius: 50%;
-        transition: transform 0.15s;
-      }
-      .switch:checked {
-        background: var(--accent);
-      }
-      .switch:checked:before {
-        transform: translateX(15px);
-        background: #151a10;
-      }
-      #actions {
-        margin-top: auto;
-        padding-top: 26px;
-      }
-      .primary {
-        width: 100%;
-        background: var(--accent);
-        color: #141910;
-        height: 48px;
-        border-radius: 12px;
-        font-size: 15px;
-        font-weight: 600;
-      }
-      .primary:not(:disabled):hover,
-      a.primary:hover {
-        background: #d6ffa0;
-      }
-      #save {
-        margin-bottom: 10px;
-      }
-      #cancel {
-        color: #ffd1c7;
-        background: #452b28;
-        margin-top: 15px;
-      }
-      #progress {
-        height: 5px;
-        background: #3b3d40;
-        border-radius: 10px;
-        margin: 12px 0;
-        overflow: hidden;
-      }
-      #progress div {
-        background: var(--accent);
-        width: 0;
-        height: 100%;
-      }
-      #estimate {
-        text-align: center;
-        margin-top: 11px;
-        min-height: 18px;
-      }
-      footer {
-        padding: 17px 2px 25px;
-        font-size: 12px;
-        gap: 12px;
-      }
-      footer svg {
-        width: 15px;
-      }
-      dialog {
-        padding: 24px;
-        color: var(--fg);
-        max-width: min(92vw, 440px);
-      }
-      dialog::backdrop {
-        background: #000a;
-      }
-      dialog p {
-        color: #c5c7cb;
-      }
-      @media (max-width: 1000px) {
-        main {
-          grid-template-columns: minmax(0, 1fr) 292px;
-          gap: 12px;
-        }
-        aside {
-          padding: 18px;
-        }
-        select {
-          width: 135px;
-        }
-        #spec {
-          display: none;
-        }
-      }
+        font-weight: 500;
+        border-radius: var(--radius);
+        min-height: 32px;
+        transition: background 120ms, color 120ms, opacity 120ms;
+      }
+      button:not(:disabled):hover, a:hover { background: var(--hover); }
+      button:not(:disabled):active, a:active { background: var(--selected); }
+      button:disabled, input:disabled, select:disabled { cursor: default; opacity: .45; }
+      button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+      header, footer, .row, .bar, .line { justify-content: space-between; }
+      header { padding: 0 16px; border-bottom: 1px solid var(--border); }
+      .brand { display: flex; gap: 8px; align-items: center; font-size: 16px; font-weight: 600; white-space: nowrap; }
+      .brand svg { fill: var(--accent); stroke: none; width: 24px; height: 24px; }
+      .brand b { font-weight: 400; color: #d3d6d8; }
+      .group, .tools { gap: 4px; min-width: 0; }
+      .icon { width: 32px; height: 32px; flex: none; padding: 0; color: #c9cccf; }
+      #open { padding: 0 12px; background: var(--raised); }
+      #open:not(:disabled):hover { background: #303236; }
+      main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
+      main > section { display: grid; grid-template-rows: 48px minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+      .bar { padding: 0 16px; gap: 12px; min-width: 0; }
+      .bar > .group { gap: 8px; overflow: hidden; }
+      .bar > .group svg { color: var(--low); }
+      #filename { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+      #spec, .muted, footer, small { font-size: 12px; color: var(--low); font-weight: 400; }
+      #spec { flex: none; font-variant-numeric: tabular-nums; }
+      .tools { flex: none; }
+      #zoom { height: 32px; min-width: 38px; font-size: 12px; }
+      #zoom[aria-pressed='true'], #compare[aria-pressed='true'] { background: var(--selected); color: var(--fg); }
+      #stage { min-height: 240px; min-width: 0; position: relative; overflow: hidden; background: #0b0c0d; isolation: isolate; display: grid; place-items: center; }
+      #drop, #view, .plane, video, #frame, #split { position: absolute; inset: 0; width: 100%; height: 100%; }
+      #drop { display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 24px; text-align: center; cursor: pointer; }
+      #stage.over { box-shadow: inset 0 0 0 2px var(--accent); }
+      #drop > svg { width: 32px; height: 32px; color: var(--low); margin-bottom: 16px; }
+      #drop h1 { margin: 0 0 16px; font-size: 18px; font-weight: 500; }
+      #browse { background: var(--fg); color: #111; min-height: 38px; padding: 0 16px; }
+      #browse:hover { background: #dfe3e5; }
+      #view { touch-action: none; overflow: hidden; margin: auto; }
+      #view.zoomed { cursor: grab; }
+      .plane { transform-origin: 0 0; }
+      video, #frame { object-fit: fill; display: block; }
+      #mask { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+      #split { appearance: none; opacity: 0; cursor: ew-resize; margin: 0; touch-action: none; }
+      .zoomed #split { width: 38px; left: calc(var(--pos) - 19px); }
+      #divider { position: absolute; top: 0; bottom: 0; left: var(--pos); background: #fff; width: 1px; pointer-events: none; box-shadow: 0 0 3px #0009; }
+      #divider span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #fff; color: #111; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; }
+      #view:has(#split:focus-visible) #divider span { outline: 2px solid var(--accent); }
+      .tag { position: absolute; top: 12px; left: 12px; font-size: 12px; padding: 3px 7px; background: #101113cc; border-radius: 4px; pointer-events: none; }
+      .tag.right { left: auto; right: 12px; }
+      .controls { padding: 8px 16px 12px; display: grid; gap: 4px; }
+      .controls .row { gap: 8px; justify-content: flex-start; min-width: 0; }
+      .time, output, #progressText, #resolution { font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+      #end { color: var(--low); }
+      #note { overflow-wrap: anywhere; color: var(--low); font-size: 12px; text-align: right; margin-left: auto; min-width: 0; }
+      #note.error { color: #ffafa4; }
+      aside { background: var(--panel); min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); }
+      fieldset { border: 0; margin: 0; padding: 16px; min-width: 0; min-height: 0; overflow: auto; flex: 1; scrollbar-width: thin; scrollbar-color: #ffffff28 transparent; }
+      h2 { font-size: 14px; font-weight: 600; margin: 0; }
+      .settings-heading { margin-bottom: 12px; min-height: 32px; }
+      .line { gap: 12px; min-height: 36px; }
+      .line + .line { margin-top: 4px; }
+      select { background: var(--raised); padding: 0 26px 0 10px; appearance: none; border-radius: 6px; width: 144px; height: 32px; font-size: 13px; }
+      select:not(:disabled):hover { background: #303236; }
+      .select { position: relative; display: flex; align-items: center; flex: none; }
+      .select svg { position: absolute; right: 8px; pointer-events: none; width: 15px; color: var(--low); }
+      #resolution { font-weight: 500; }
+      hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+      #tune, #reset { font-size: 12px; padding: 0 8px; min-height: 28px; }
+      #tune { color: var(--accent); }
+      #reset { color: var(--low); }
+      label.tune { display: block; margin: 8px 0 12px; }
+      output { color: var(--low); min-width: 24px; text-align: right; }
+      input[type='range'] { appearance: none; display: block; background: linear-gradient(90deg, var(--track, var(--accent)) var(--pct, 0%), #393b3e var(--pct, 0%)) no-repeat center / 100% 4px; width: 100%; height: 24px; margin: 2px 0 0; cursor: pointer; border-radius: 4px; }
+      input[type='range']::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; background: #f5f6f7; border-radius: 50%; }
+      input[type='range']::-moz-range-thumb { width: 13px; height: 13px; background: #f5f6f7; border: 0; border-radius: 50%; }
+      #seek { margin: 0; --track: #e4e5e7; }
+      #split { margin: 0; height: 100%; }
+      .switch { appearance: none; display: flex; align-items: center; width: 34px; height: 20px; flex: none; background: #414346; border-radius: 20px; padding: 3px; margin: 0; cursor: pointer; transition: background 120ms; }
+      .switch:before { content: ''; background: #fff; width: 14px; height: 14px; border-radius: 50%; transition: transform 120ms; }
+      .switch:checked { background: var(--accent); }
+      .switch:checked:before { transform: translateX(14px); background: #151a10; }
+      small { display: block; margin: 0 0 8px; line-height: 1.4; }
+      #actions, #working { flex: none; padding: 12px 16px 16px; border-top: 1px solid var(--border); }
+      .primary { width: 100%; background: var(--accent); color: #141910; height: 40px; font-size: 14px; font-weight: 600; }
+      .primary:not(:disabled):hover, a.primary:hover { background: #d6ffa0; }
+      #save { margin-bottom: 8px; background: var(--raised); color: var(--fg); }
+      #save:hover { background: #303236; }
+      #cancel { color: var(--fg); background: var(--raised); margin-top: 12px; }
+      #cancel:not(:disabled):hover { background: #303236; }
+      #progress { height: 4px; background: #393b3e; border-radius: 4px; margin: 8px 0; overflow: hidden; }
+      #progress div { background: var(--accent); width: 0; height: 100%; }
+      #estimate { margin-top: 8px; min-height: 18px; text-align: center; }
+      footer { padding: 0 16px; border-top: 1px solid var(--border); gap: 8px; }
+      footer svg { width: 14px; }
+      dialog { padding: 20px; background: var(--raised); color: var(--fg); border: 1px solid var(--border); border-radius: 12px; width: min(92vw, 480px); max-height: 85dvh; overflow: auto; }
+      dialog::backdrop { background: #000a; }
+      dialog p { color: #c5c7cb; }
+      @media (min-width: 781px) { body { height: 100dvh; min-height: 380px; } }
+      @media (max-width: 1000px) { #spec { display: none; } }
       @media (max-width: 780px) {
-        header {
-          height: 70px;
-        }
-        header,
-        main,
-        footer {
-          width: 94%;
-        }
-        main {
-          grid-template-columns: 1fr;
-        }
-        #stage {
-          flex: auto;
-          min-height: 0;
-          height: clamp(250px, 60vw, 410px);
-        }
-        .bar {
-          min-height: 48px;
-          padding: 7px 11px;
-        }
-        .controls {
-          padding: 9px 12px;
-        }
-        .bar > .group {
-          gap: 6px;
-        }
-        .controls .row {
-          gap: 7px;
-        }
-        aside {
-          padding: 19px;
-        }
-        aside h2 {
-          margin-bottom: 13px;
-        }
-        hr {
-          margin: 15px 0;
-        }
-        .line + .line {
-          margin-top: 5px;
-        }
-        select {
-          width: 155px;
-        }
-        #drop p {
-          font-size: 13px;
-        }
-        #drop h1 {
-          letter-spacing: -1px;
-        }
-        footer {
-          flex-wrap: wrap;
-        }
-        .tools {
-          gap: 1px;
-        }
-        #note {
-          font-size: 11px;
-        }
-        #actions {
-          padding-top: 20px;
-        }
+        body { grid-template-rows: 52px auto auto; }
+        main { grid-template-columns: minmax(0, 1fr); }
+        main > section { grid-template-rows: 48px auto auto; }
+        #stage { height: clamp(240px, 58vw, 480px); }
+        aside { border-left: 0; border-top: 1px solid var(--border); }
+        fieldset { overflow: visible; }
+        .bar, .controls { padding-left: 12px; padding-right: 12px; }
+        .icon { width: 40px; height: 40px; }
+        #zoom { height: 40px; }
+        .line { min-height: 44px; }
+        select { height: 38px; }
+        .primary { height: 44px; }
+        footer { min-height: 36px; }
       }
-      @media (min-width: 781px) and (max-height: 930px) {
-        header {
-          height: 72px;
-        }
-        aside {
-          padding: 19px 22px;
-        }
-        aside h2 {
-          margin-bottom: 12px;
-        }
-        hr {
-          margin: 15px 0;
-        }
-        .line + .line {
-          margin-top: 5px;
-        }
-        label.tune {
-          margin-top: 12px;
-        }
-        #actions {
-          padding-top: 16px;
-        }
-        .line {
-          min-height: 37px;
-        }
-        footer {
-          padding-top: 12px;
-        }
-      }
-      @media (min-width: 781px) and (max-height: 790px) {
-        header {
-          height: 62px;
-        }
-        aside {
-          padding: 15px 20px;
-        }
-        aside h2 {
-          margin-bottom: 6px;
-        }
-        hr {
-          margin: 10px 0;
-        }
-        .line + .line {
-          margin-top: 4px;
-        }
-        label.tune {
-          margin-top: 7px;
-        }
-        #actions {
-          padding-top: 12px;
-        }
-        .line {
-          min-height: 34px;
-        }
-        .primary {
-          height: 43px;
-        }
-        #estimate {
-          margin-top: 7px;
-        }
+      @media (max-width: 360px) {
+        .bar > .group svg { display: none; }
+        .tools { gap: 0; }
+        .bar { gap: 4px; }
       }
     </style>
   </head>
@@ -741,10 +202,9 @@
           </div>
         </div>
         <div id="stage">
-          <canvas id="art"></canvas>
           <div id="drop">
-            <h1>Drop a video here</h1>
-            <p>Choose a file to upscale to 4K</p>
+            <i data-icon="film"></i>
+            <h1>Open a video to upscale</h1>
             <button id="browse">
               <i data-icon="folder"></i>
               Choose video
@@ -795,8 +255,51 @@
         </div>
       </section>
       <aside>
-        <h2>Export settings</h2>
         <fieldset id="settings">
+          <div class="row settings-heading">
+            <h2>Enhancement</h2>
+            <div class="group">
+              <button id="tune" disabled title="Compare reconstruction settings on this frame">Auto tune</button>
+              <button id="reset">Reset</button>
+            </div>
+          </div>
+          <label class="tune">
+            <span class="row">
+              Edge definition
+              <output for="edge"></output>
+            </span>
+            <input id="edge" type="range" value="30" />
+          </label>
+          <label class="tune">
+            <span class="row">
+              Fine detail
+              <output for="detail"></output>
+            </span>
+            <input id="detail" type="range" value="60" />
+          </label>
+          <label class="tune">
+            <span class="row">
+              Noise reduction
+              <output for="noise"></output>
+            </span>
+            <input id="noise" type="range" value="0" />
+          </label>
+          <label class="tune">
+            <span class="row">
+              Compression cleanup
+              <output for="compression"></output>
+            </span>
+            <input id="compression" type="range" value="0" />
+          </label>
+          <label class="line">
+            Motion cleanup
+            <input type="checkbox" id="motion" class="switch" aria-describedby="motionHelp" />
+          </label>
+          <small id="motionHelp">Reduces flicker during export. Adds processing time.</small>
+          <hr />
+          <div class="row settings-heading">
+            <h2>Export settings</h2>
+          </div>
           <div class="line">
             <span>Resolution</span>
             <span id="resolution">3840 × 2160</span>
@@ -842,48 +345,6 @@
               <i data-icon="down"></i>
             </span>
           </label>
-          <hr />
-          <div class="row">
-            <h2 style="margin: 0">Enhancement</h2>
-            <div class="group">
-              <button id="tune" disabled title="Compare reconstruction settings on this frame">Auto tune</button>
-              <button id="reset">Reset</button>
-            </div>
-          </div>
-          <label class="tune">
-            <span class="row">
-              Edge definition
-              <output for="edge"></output>
-            </span>
-            <input id="edge" type="range" value="30" />
-          </label>
-          <label class="tune">
-            <span class="row">
-              Fine detail
-              <output for="detail"></output>
-            </span>
-            <input id="detail" type="range" value="60" />
-          </label>
-          <label class="tune">
-            <span class="row">
-              Noise reduction
-              <output for="noise"></output>
-            </span>
-            <input id="noise" type="range" value="0" />
-          </label>
-          <label class="tune">
-            <span class="row">
-              Compression cleanup
-              <output for="compression"></output>
-            </span>
-            <input id="compression" type="range" value="0" />
-          </label>
-          <hr />
-          <label class="line">
-            Motion cleanup
-            <input type="checkbox" id="motion" class="switch" aria-describedby="motionHelp" />
-          </label>
-          <small id="motionHelp">Reduces flicker during export. Adds processing time.</small>
           <label class="line">
             Keep audio
             <input type="checkbox" id="sound" checked class="switch" />
@@ -986,39 +447,6 @@
       const clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
         round = Math.round,
         sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-      function landscape() {
-        const canvas = $('art')
-        if (canvas.hidden) return
-        const w = (canvas.width = stage.clientWidth * 2),
-          h = (canvas.height = stage.clientHeight * 2),
-          c = canvas.getContext('2d')
-        const g = c.createRadialGradient(0.52 * w, h * 1.4, 0, w * 0.5, h, w * 0.8)
-        g.addColorStop(0, '#263128')
-        g.addColorStop(0.53, '#121715')
-        g.addColorStop(1, '#0b0d0e')
-        c.fillStyle = g
-        c.fillRect(0, 0, w, h)
-        for (let i = 0; i < 114; i++) {
-          const k = i / 114
-          c.beginPath()
-          for (let j = 0; j <= 400; j++) {
-            const x = j / 400,
-              p = x + k * 0.19
-            const y =
-              0.71 +
-              0.51 * k +
-              0.09 * Math.sin(7 * p - 1) +
-              0.065 * Math.sin(12 * p - 3 * k) -
-              0.22 * Math.exp(-Math.pow((x - 0.94 + 0.31 * k) / 0.16, 2)) +
-              0.024 * Math.sin(21 * p + 4 * k)
-            c.lineTo(w * x, h * y)
-          }
-          c.strokeStyle = 'rgba(188,239,147,' + (0.07 + 0.42 * Math.pow(Math.cos(5 * k), 6)) + ')'
-          c.lineWidth = 1.3
-          c.stroke()
-        }
-      }
-
       const vertex =
         '#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}'
       const fragment = `#version 300 es
@@ -1396,8 +824,7 @@ void main(){
                   scratch[k - 8] +
                   scratch[k + 8] +
                   scratch[k - stride * 2] +
-                  scratch[k + stride * 2] -
-                  center * 4) /
+                  scratch[k + stride * 2]) /
                 8
               if (c === 0) dr = delta
               else if (c === 1) dg = delta
@@ -2308,7 +1735,7 @@ void main(){
       }
       function setBusy(value) {
         busy = value
-        for (const id of ['settings', 'open', 'play', 'seek', 'snap']) $(id).disabled = value
+        for (const id of ['settings', 'open', 'play', 'seek', 'snap', 'zoom', 'compare']) $(id).disabled = value
         $('working').hidden = !value
         $('actions').hidden = value
         if (value) {
@@ -2650,7 +2077,6 @@ void main(){
       }
       function layout() {
         if (view.hidden) {
-          landscape()
           return
         }
         const factor = Math.min(stage.clientWidth / fullWidth, stage.clientHeight / fullHeight)
@@ -2726,7 +2152,7 @@ void main(){
         $('estimate').textContent = 'Checking video'
         $('tune').disabled = $('play').disabled = $('seek').disabled = $('start').disabled = true
         view.hidden = $('tools').hidden = $('open').hidden = true
-        $('art').hidden = $('drop').hidden = false
+        $('drop').hidden = false
         $('filename').textContent = 'Preview'
         $('spec').textContent = ''
         if (objectURL) URL.revokeObjectURL(objectURL)
@@ -2773,7 +2199,7 @@ void main(){
             : tracks?.nominal
               ? 'Nominal (' + Number(tracks.nominal.toFixed(3)) + ')'
               : 'Default (30)'
-          $('art').hidden = $('drop').hidden = true
+          $('drop').hidden = true
           view.hidden = $('tools').hidden = $('open').hidden = false
           zoom = false
           panX = panY = 0
@@ -2787,7 +2213,6 @@ void main(){
           if (id !== revision) return
           note(e.message, true)
           $('estimate').textContent = 'Choose another file'
-          landscape()
         }
       }
       function tuneFrame() {
@@ -2869,7 +2294,11 @@ void main(){
       }
       $('tune').onclick = tuneFrame
       $('help').onclick = () => $('info').showModal()
-      $('open').onclick = $('drop').onclick = () => $('file').click()
+      $('open').onclick = $('browse').onclick = (e) => {
+        e.stopPropagation()
+        $('file').click()
+      }
+      $('drop').onclick = () => $('file').click()
       $('file').onchange = (e) => {
         openFile(e.target.files[0])
         e.target.value = ''
