@@ -1482,6 +1482,84 @@ void main(){
         return { dx, dy, usable, columns, rows, forward, backward }
       }
 
+      function motionWorkerSource() {
+        const functions = [luminance, halfLuma, pyramidGuide, motionField, cubicWeights, coherentPan, pairMotion]
+        return [
+          'const round = Math.round;',
+          ...functions.map(fn => fn.toString()),
+          `self.onmessage = ({ data: { id, left, right } }) => {
+            try {
+              const result = pairMotion(left, right);
+              const transfer = result?.forward ? [
+                result.dx.buffer, result.dy.buffer, result.usable.buffer,
+                result.forward.vectors.buffer, result.forward.weights.buffer,
+                result.backward.vectors.buffer, result.backward.weights.buffer
+              ] : [];
+              self.postMessage({ id, result }, transfer);
+            } catch (error) {
+              self.postMessage({ id, error: error.message || String(error) });
+            }
+          };`
+        ].join('\n')
+      }
+
+      function createMotionWorker() {
+        if (typeof Worker !== 'function') return null
+        let worker, url, pending, sequence = 0, closed = false
+        function settle(error, result) {
+          if (!pending) return
+          const task = pending
+          pending = null
+          clearInterval(task.timer)
+          if (error) task.reject(error)
+          else task.resolve(result)
+        }
+        function dispose(error = Error('Motion worker stopped.')) {
+          if (closed) return
+          closed = true
+          settle(error)
+          worker?.terminate()
+          if (url) URL.revokeObjectURL(url)
+        }
+        try {
+          url = URL.createObjectURL(new Blob([motionWorkerSource()], { type: 'text/javascript' }))
+          worker = new Worker(url)
+          worker.onmessage = ({ data }) => {
+            if (!pending || data.id !== pending.id) return
+            if (data.error) dispose(Error(data.error))
+            else settle(null, data.result)
+          }
+          worker.onerror = (event) => {
+            event.preventDefault()
+            dispose(Error(event.message || 'Motion worker failed.'))
+          }
+          worker.onmessageerror = () => dispose(Error('Motion worker communication failed.'))
+        } catch (error) {
+          dispose(error)
+          return null
+        }
+        function analyze(left, right) {
+          if (closed || pending) return Promise.reject(Error('Motion worker unavailable.'))
+          check()
+          const pack = ({ image, time }) => ({
+            time, image: { width: image.width, height: image.height, data: image.data.slice() }
+          })
+          return new Promise((resolve, reject) => {
+            const id = ++sequence
+            pending = { id, resolve, reject, timer: setInterval(() => {
+              if (cancelled) dispose(new DOMException('Cancelled', 'AbortError'))
+            }, 40) }
+            try {
+              const a = pack(left), b = pack(right)
+              worker.postMessage({ id, left: a, right: b }, [a.image.data.buffer, b.image.data.buffer])
+            } catch (error) {
+              dispose(error)
+            }
+          })
+        }
+        return { analyze, dispose }
+      }
+
       function intermediate(left, right, motion, t, output) {
         const { width, height, data } = output
         const a = left.image.data,
@@ -1587,6 +1665,8 @@ void main(){
           image,
           index = 0,
           panRenderer,
+          motionWorker,
+          motionAttempted = false,
           panAttempted = false
         const timestamp = () => round((index * 1e6) / p.fps)
         try {
@@ -1605,7 +1685,28 @@ void main(){
                 check()
                 const time = timestamp()
                 const t = clamp((time - left.time) / (right.time - left.time), 0, 1)
-                if (t > 0.001 && field === undefined) field = pairMotion(left, right)
+                if (t > .001 && field === undefined) {
+                  if (!motionAttempted) {
+                    motionAttempted = true
+                    motionWorker = createMotionWorker()
+                  }
+                  if (motionWorker) {
+                    try {
+                      field = await motionWorker.analyze(left, right)
+                    } catch (error) {
+                      motionWorker.dispose()
+                      motionWorker = null
+                      check()
+                      console.warn('Motion worker disabled:', error)
+                    }
+                  }
+                  if (field === undefined) {
+                    await sleep(0)
+                    check()
+                    field = pairMotion(left, right)
+                  }
+                  check()
+                }
                 let result = null
                 if (field?.pan && t > .001 && t < .999 && gl) {
                   if (!panAttempted) {
@@ -1642,6 +1743,7 @@ void main(){
           }
         } finally {
           panRenderer?.dispose()
+          motionWorker?.dispose()
         }
       }
 
