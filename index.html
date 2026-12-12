@@ -935,8 +935,8 @@
         and drag the picture to pan. The camera saves a full-resolution PNG.
       </p>
       <p>
-        The long side becomes 3840 pixels. Portrait and square clips retain their shape. Stronger edges help
-        graphics. Lower detail and increase noise reduction for grainy footage.
+        The long side becomes 3840 pixels. Portrait and square clips retain their shape. Edge definition adapts to
+        local contrast and direction. Check thin lines at 1:1 and lower Fine detail if texture looks grainy.
       </p>
       <p>
         Pause on a representative frame and choose Auto tune. It shrinks the frame, tries different reconstructions
@@ -1059,11 +1059,13 @@ void main(){
  vec2 axis=vec2(0);
  float energy=0.;
  vec3 blur=vec3(0);
- float weight=0.;
+ float bottom=low,top=high;
  float y=lum(base);
  for(int j=1;j<3;j++)for(int i=1;i<3;i++){
   int k=4*j+i;
   vec2 grad=vec2(l[k+1]-l[k-1],l[k+4]-l[k-4]);
+  bottom=min(bottom,min(min(l[k-1],l[k+1]),min(l[k-4],l[k+4])));
+  top=max(top,max(max(l[k-1],l[k+1]),max(l[k-4],l[k+4])));
   axis+=vec2(grad.x*grad.x-grad.y*grad.y,2.*grad.x*grad.y);
   energy+=dot(grad,grad);
   vec2 d=abs(vec2(i-1,j-1)-f);
@@ -1071,31 +1073,27 @@ void main(){
   blur+=(t[k-1]+t[k+1]+t[k-4]+t[k+4])*.25*w;
  }
  float coherence=length(axis)/(energy+.0001);
- vec2 unit=axis/max(length(axis),.000001);
  float strength=coherence*smoothstep(.025,.19,span);
  float flatness=1.-smoothstep(.006,.13,abs(y-lum(blur))+.24*sqrt(energy));
  float noise=settings.z*flatness;
- vec3 guided=vec3(0);
- for(int j=0;j<4;j++)for(int i=0;i<4;i++){
-  vec2 d=vec2(i-1,j-1)-f;
-  float d2=dot(d,d);
-  float across2=.5*(d2+unit.x*(d.x*d.x-d.y*d.y)+2.*unit.y*d.x*d.y);
-  float r=d2+across2*(1.85*strength);
-  float w=max(0.,1.-r*.48);
-  w=w*w*w;
-  guided+=t[j*4+i]*w;
-  weight+=w;
- }
- guided/=max(weight,.00001);
- vec3 result=mix(base,guided,settings.x*strength*.62);
- result=mix(result,blur,noise*.74);
+ float scale=min(target.x/size.x,target.y/size.y);
+ float extent=top-bottom;
+ float clearEdge=smoothstep(.35,.95,coherence)*smoothstep(.12,.44,span);
+ float colorRange=max(hi.r-lo.r,max(hi.g-lo.g,hi.b-lo.b));
+ float chromaGuard=smoothstep(.24,.68,span/max(.001,colorRange));
+ float control=smoothstep(1.,2.25,scale);
+ float enhance=(.45+.55*control)*settings.x*2.5/(.7+settings.x);
+ vec3 result=mix(base,blur,noise*.74);
  float delta=lum(result)-lum(blur);
  float gain=smoothstep(.003,.028,abs(delta))*(1.-noise);
- float detail=clamp(delta,-.085,.085)*gain*settings.y*.85;
+ float detail=clamp(delta,-.085,.085)*gain*settings.y*.74;
  float phase=clamp((lum(result)-low)/max(span,.001),0.,1.);
  float edge=phase*(1.-phase)*(2.*phase-1.)*span;
- result+=detail+edge*strength*settings.x*.86;
- float limit=.003+span*.012+noise*.045;
+ float position=clamp((lum(result)-bottom)/max(.001,extent),0.,1.);
+ float slope=position*(1.-position)*(2.*position-1.)*extent;
+ float profile=slope*1.85*clearEdge*enhance*chromaGuard;
+ result+=detail+edge*strength*settings.x*.86+profile;
+ float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045;
  color=vec4(clamp(result,lo-limit,hi+limit),1.);
 }`
       let gl, program, sourceTexture, context2d, rotator
@@ -1144,7 +1142,9 @@ void main(){
         const l = new Float32Array(w * h)
         for (let i = 0, j = 0; i < l.length; i++, j += 4)
           l[i] = pixels[j] * 0.213 + pixels[j + 1] * 0.715 + pixels[j + 2] * 0.072
-        const r = clamp(round(w / (src.videoWidth || src.displayWidth || src.width)), 1, 6),
+        const scale = w / (src.videoWidth || src.displayWidth || src.width),
+          edgeGain = ((edge * 2.5) / (0.7 + edge)) * clamp(scale - 1, 0.45, 1),
+          r = clamp(round(scale), 1, 6),
           s = r * w
         for (let y = r; y < h - r; y++)
           for (let i = y * w + r; i < (y + 1) * w - r; i++) {
@@ -1156,13 +1156,23 @@ void main(){
             const diff = m - (a + b + d + e) * 0.25,
               dx = Math.abs(a - b),
               dy = Math.abs(d - e)
-            const along = dx > dy ? (d + e) / 2 : (a + b) / 2
+            const low = Math.min(a, b, d, e, m)
+            const high = Math.max(a, b, d, e, m)
+            const range = high - low
+            if (range < 1) continue
+            const position = (m - low) / range
+            const slope = position * (1 - position) * (2 * position - 1) * range
+            const contrast = clamp((range - 26) / 90, 0, 1)
+            const direction = Math.min(1, Math.max(dx, dy) / range)
+            const edgeChange = slope * contrast * edgeGain * direction * 1.25
             const v = clamp((dx + dy) / 45, 0, 1)
-            const change = clamp(
+            const along = dx > dy ? (d + e) / 2 : (a + b) / 2
+            const detailChange = clamp(
               diff * (detail * 0.82 * v - noise * (1 - v)) + (m - along) * edge * v * 0.46,
               -10,
               10,
             )
+            const change = clamp(detailChange + edgeChange, low - m - 10, high - m + 10)
             for (let j = i * 4; j < i * 4 + 3; j++) pixels[j] += change
           }
         c.putImageData(img, 0, 0)
