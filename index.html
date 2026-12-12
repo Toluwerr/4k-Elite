@@ -885,6 +885,19 @@ void main(){
           }
         c.putImageData(img, 0, 0)
       }
+      function identicalPixels(a, b) {
+        if (a.length !== b.length) return false
+        if (a === b) return true
+        if (!(a.byteOffset % 4) && !(b.byteOffset % 4) && !(a.byteLength % 4)) {
+          const x = new Uint32Array(a.buffer, a.byteOffset, a.byteLength / 4)
+          const y = new Uint32Array(b.buffer, b.byteOffset, b.byteLength / 4)
+          for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false
+          return true
+        }
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+        return true
+      }
+
       function luminance(data, y = new Uint8Array(data.length / 4)) {
         for (let i = 0, j = 0; i < y.length; i++, j += 4) {
           y[i] = (54 * data[j] + 183 * data[j + 1] + 19 * data[j + 2]) >> 8
@@ -1148,6 +1161,7 @@ void main(){
       }
 
       function reconstruct(data, current, previous, width, height, detail = false, workspace = {}) {
+        if (identicalPixels(data, previous.data)) return null
         const old = previous.y
         const field = motionField(current, old, width, height)
         if (!field) return null
@@ -1356,11 +1370,23 @@ void main(){
           }
           return [error/points.length,good/points.length]
         }
-        const base = cost(0,0)[0]
+        function integerCost(dx, dy, ceiling = Infinity) {
+          const offset = dy * width + dx
+          let error = 0
+          const cutoff = ceiling * points.length
+          for (const p of points) {
+            error += Math.min(64, Math.abs(a[p] - b[p + offset]))
+            if (error > cutoff + .000001) return Infinity
+          }
+          return error / points.length
+        }
+        const base = integerCost(0, 0)
         if (base < 1.2) return null
         const candidates = []
         for (let dy=-reach; dy<=reach; dy++) for (let dx=-reach; dx<=reach; dx++) {
-          const score=cost(dx,dy)[0]+.025*(Math.abs(dx)+Math.abs(dy))
+          const penalty = .025 * (Math.abs(dx) + Math.abs(dy))
+          const ceiling = candidates.length < 8 ? Infinity : candidates[7][0] - penalty
+          const score = integerCost(dx, dy, ceiling) + penalty
           if(candidates.length<8 || score<candidates[7][0]) {
             candidates.push([score,dx,dy])
             candidates.sort((a,b)=>a[0]-b[0])
@@ -1650,6 +1676,7 @@ void main(){
           return null
         const a = left.image.data,
           b = right.image.data
+        if (identicalPixels(a, b)) return null
         const ay = (left.y ??= luminance(a))
         const by = (right.y ??= luminance(b))
         const pan = coherentPan(ay, by, width, height)
@@ -1706,7 +1733,7 @@ void main(){
       }
 
       function motionWorkerSource() {
-        const functions = [luminance, halfLuma, pyramidGuide, motionField, cubicWeights, coherentPan, pairMotion]
+        const functions = [identicalPixels, luminance, halfLuma, pyramidGuide, motionField, cubicWeights, coherentPan, pairMotion]
         return [
           'const round = Math.round;',
           ...functions.map(fn => fn.toString()),
