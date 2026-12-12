@@ -868,6 +868,11 @@
           </label>
           <hr />
           <label class="line">
+            Motion cleanup
+            <input type="checkbox" id="motion" class="switch" aria-describedby="motionHelp" />
+          </label>
+          <small id="motionHelp">Reduces flicker during export. Adds processing time.</small>
+          <label class="line">
             Keep audio
             <input type="checkbox" id="sound" checked class="switch" />
           </label>
@@ -1144,6 +1149,126 @@ void main(){
           }
         c.putImageData(img, 0, 0)
       }
+      function luminance(data) {
+        const y = new Uint8Array(data.length / 4)
+        for (let i = 0, j = 0; i < y.length; i++, j += 4) {
+          y[i] = (54 * data[j] + 183 * data[j + 1] + 19 * data[j + 2]) >> 8
+        }
+        return y
+      }
+
+      function reconstruct(data, current, previous, width, height) {
+        const old = previous.y
+        const tiles = Math.floor(width / 8) * Math.floor(height / 8)
+        const vectors = new Int32Array(tiles)
+        const weights = new Float32Array(tiles)
+        let panX = 0, panY = 0, minimum = Infinity
+        const stride = Math.max(9, Math.floor(Math.min(width, height) / 22))
+        for (let v = -7; v <= 7; v++) {
+          for (let u = -7; u <= 7; u++) {
+            let cost = Math.abs(v) + Math.abs(u)
+            for (let y = 7; y < height - 7 && cost < minimum; y += stride) {
+              for (let x = 7; x < width - 7; x += stride) {
+                const i = y * width + x
+                cost += Math.min(48, Math.abs(current[i] - old[i + v * width + u]))
+              }
+            }
+            if (cost < minimum) {
+              minimum = cost
+              panX = u
+              panY = v
+            }
+          }
+        }
+        let accepted = 0, tile = 0
+        for (let y = 0; y + 8 <= height; y += 8) {
+          for (let x = 0; x + 8 <= width; x += 8, tile++) {
+            const start = y * width + x
+            let best = 320, dx = 0, dy = 0
+            function test(u, v) {
+              if (x + u < 0 || y + v < 0 || x + u + 8 > width || y + v + 8 > height) return
+              const offset = v * width + u
+              let cost = (Math.abs(u) + Math.abs(v)) * 2
+              for (let row = 0; row < 8; row += 2) {
+                const i = start + row * width + ((row >> 1) & 1)
+                for (let j = i; j < i + 8; j += 2) cost += Math.abs(current[j] - old[j + offset])
+                if (cost >= best) return
+              }
+              best = cost
+              dx = u
+              dy = v
+            }
+            test(0, 0)
+            if (panX || panY) test(panX, panY)
+            if (best > 58) {
+              for (const step of [4, 2, 1]) {
+                const a = dx, b = dy
+                for (let v = -step; v <= step; v += step)
+                  for (let u = -step; u <= step; u += step)
+                    if (u || v) test(a + u, b + v)
+              }
+            }
+            if (minimum <= 14 && (dx !== panX || dy !== panY)) continue
+            const shift = dy * width + dx
+            let error = 0
+            for (let row = 0; row < 8; row++) {
+              const i = start + row * width
+              for (let j = i; j < i + 8; j++) error += Math.abs(current[j] - old[j + shift])
+            }
+            if (error >= 1024) continue
+            vectors[tile] = shift
+            weights[tile] = 0.46 * Math.min(1, (1024 - error) / 512)
+            accepted++
+          }
+        }
+        if (!tiles || accepted < tiles * 0.24) return false
+        tile = 0
+        const ref = previous.data
+        for (let y = 0; y + 8 <= height; y += 8) {
+          for (let x = 0; x + 8 <= width; x += 8, tile++) {
+            if (!weights[tile]) continue
+            for (let row = 0; row < 8; row++) {
+              const first = (y + row) * width + x
+              for (let i = first; i < first + 8; i++) {
+                const j = i + vectors[tile]
+                const p = i * 4, q = j * 4
+                const r = ref[q] - data[p], g = ref[q + 1] - data[p + 1], b = ref[q + 2] - data[p + 2]
+                const distance = Math.max(Math.abs(r), Math.abs(g), Math.abs(b))
+                if (distance >= 32) continue
+                const contrast = Math.abs(current[i] - old[j])
+                const blend = weights[tile] * Math.min(1, (32 - distance) / 16, (24 - contrast) / 12)
+                if (blend <= 0) continue
+                data[p] += blend * r
+                data[p + 1] += blend * g
+                data[p + 2] += blend * b
+              }
+            }
+          }
+        }
+        return true
+      }
+
+      function temporalFilter() {
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false })
+        let previous
+        return (src, time) => {
+          const w = src.videoWidth || src.displayWidth, h = src.videoHeight || src.displayHeight
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w
+            canvas.height = h
+            previous = null
+          }
+          ctx.drawImage(src, 0, 0, w, h)
+          const image = ctx.getImageData(0, 0, w, h)
+          const next = { time, data: image.data.slice(), y: luminance(image.data) }
+          if (previous && time > previous.time && time - previous.time <= 125000 &&
+              reconstruct(image.data, next.y, previous, w, h)) ctx.putImageData(image, 0, 0)
+          previous = next
+          return canvas
+        }
+      }
+
       function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100)) {
         if (src === video && tracks?.vide?.rotated && gl) {
           if (!rotator) rotator = document.createElement('canvas')
@@ -2051,8 +2176,9 @@ void main(){
           let index = 0,
             lastKey = -Infinity,
             lastUI = 0
+          const filterFrame = $('motion').checked ? temporalFilter() : null
           const started = performance.now()
-          $('phase').textContent = 'Exporting 4K'
+          $('phase').textContent = '4K at ' + Number(p.fps.toFixed(3)) + ' fps'
           for await (const { src, time } of pictures(p)) {
             check()
             while (encoder.encodeQueueSize >= 3) {
@@ -2061,7 +2187,7 @@ void main(){
               await drain()
             }
             await drain()
-            render(src)
+            render(filterFrame ? filterFrame(src, time) : src)
             const f = new VideoFrame(frame, {
               timestamp: time,
               duration: Math.min(round(1e6 / p.fps), p.duration - time),
@@ -2086,7 +2212,7 @@ void main(){
                 (elapsed > 1
                   ? '  /  ' +
                     (index / elapsed).toFixed(1) +
-                    ' fps  /  ' +
+                    ' fps processing  /  ' +
                     clock((elapsed * (1 - done)) / done) +
                     ' left'
                   : '')
@@ -2459,6 +2585,7 @@ void main(){
         note('')
         preview()
       }
+      $('motion').onchange = () => { clearSave(); note('') }
       for (const id of ['rate', 'quality', 'format', 'sound']) $(id).onchange = choosePlan
       $('diskrow').hidden = !window.showSaveFilePicker
       $('start').onclick = convert
