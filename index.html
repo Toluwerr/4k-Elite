@@ -577,6 +577,7 @@ void main(){
  color=vec4(clamp(result,lo-limit,hi+limit),1.);
 }`
       let gl, program, sourceTexture, residualTexture, motionTexture, historyEnabled, context2d, rotator
+      let sourceSize, historySize, targetUniform, settingsUniform, cpuLuma
       function renderer() {
         gl = frame.getContext('webgl2', {
           alpha: false,
@@ -612,6 +613,8 @@ void main(){
         gl.uniform1i(gl.getUniformLocation(program, 'historyResidual'), 1)
         gl.uniform1i(gl.getUniformLocation(program, 'historyMotion'), 2)
         historyEnabled = gl.getUniformLocation(program, 'historyEnabled')
+        targetUniform = gl.getUniformLocation(program, 'target')
+        settingsUniform = gl.getUniformLocation(program, 'settings')
         residualTexture = gl.createTexture()
         gl.activeTexture(gl.TEXTURE1)
         gl.bindTexture(gl.TEXTURE_2D, residualTexture)
@@ -638,7 +641,8 @@ void main(){
         c.drawImage(src, 0, 0, w, h)
         const img = c.getImageData(0, 0, w, h),
           pixels = img.data
-        const l = new Float32Array(w * h)
+        if (cpuLuma?.length !== w * h) cpuLuma = new Float32Array(w * h)
+        const l = cpuLuma
         for (let i = 0, j = 0; i < l.length; i++, j += 4)
           l[i] = pixels[j] * 0.213 + pixels[j + 1] * 0.715 + pixels[j + 2] * 0.072
         const scale = w / (src.videoWidth || src.displayWidth || src.width),
@@ -676,8 +680,7 @@ void main(){
           }
         c.putImageData(img, 0, 0)
       }
-      function luminance(data) {
-        const y = new Uint8Array(data.length / 4)
+      function luminance(data, y = new Uint8Array(data.length / 4)) {
         for (let i = 0, j = 0; i < y.length; i++, j += 4) {
           y[i] = (54 * data[j] + 183 * data[j + 1] + 19 * data[j + 2]) >> 8
         }
@@ -830,10 +833,11 @@ void main(){
           1 - 2.5 * y * y + 1.5 * y * y * y, -.5 * y * x * x]
       }
 
-      function temporalDetail(current, old, field, width, height) {
+      function temporalDetail(current, old, field, width, height, workspace) {
         const columns = Math.floor(width / 8), rows = Math.floor(height / 8)
-        const motion = new Float32Array(columns * rows * 4)
-        const residual = new Uint8Array(width * height).fill(128)
+        if (workspace.motion?.length !== columns * rows * 4) workspace.motion = new Float32Array(columns * rows * 4)
+        if (workspace.residual?.length !== width * height) workspace.residual = new Uint8Array(width * height)
+        const motion = workspace.motion.fill(0), residual = workspace.residual.fill(128)
         let valid = 0
         for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
           const tile = row * columns + col, x = col * 8, y = row * 8
@@ -864,11 +868,11 @@ void main(){
         return valid ? { width, height, columns, rows, motion, residual } : null
       }
 
-      function reconstruct(data, current, previous, width, height, detail = false) {
+      function reconstruct(data, current, previous, width, height, detail = false, workspace = {}) {
         const old = previous.y
         const field = motionField(current, old, width, height)
         if (!field) return null
-        const reconstruction = detail ? temporalDetail(current, old, field, width, height) : null
+        const reconstruction = detail ? temporalDetail(current, old, field, width, height, workspace) : null
         const { vectors, weights } = field
         let tile = 0
         const ref = previous.data
@@ -987,7 +991,8 @@ void main(){
       function sourceProcessor(amount, temporal = false, detail = false) {
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false })
-        let previous, scratch
+        let previous, scratch, spare
+        const workspace = {}
         return (src, time) => {
           const width = src.videoWidth || src.displayWidth || src.width
           const height = src.videoHeight || src.displayHeight || src.height
@@ -995,6 +1000,7 @@ void main(){
             canvas.width = width
             canvas.height = height
             previous = null
+            spare = null
             scratch = null
           }
           ctx.drawImage(src, 0, 0, width, height)
@@ -1006,9 +1012,13 @@ void main(){
           }
           let reconstruction = null
           if (temporal) {
-            const next = { time, data: data.slice(), y: luminance(data) }
+            const next = spare || { data: new Uint8ClampedArray(data.length), y: new Uint8Array(width * height) }
+            next.time = time
+            next.data.set(data)
+            luminance(data, next.y)
             if (previous && time > previous.time && time - previous.time <= 125000)
-              reconstruction = reconstruct(data, next.y, previous, width, height, detail)
+              reconstruction = reconstruct(data, next.y, previous, width, height, detail, workspace)
+            spare = previous
             previous = next
           }
           if (amount || temporal) ctx.putImageData(image, 0, 0)
@@ -1091,25 +1101,47 @@ void main(){
         return {dx,dy}
       }
 
-      function panFrame(a,b,width,height,dx,dy,t,data){
-        const ax=-t*dx,ay=-t*dy,bx=(1-t)*dx,by=(1-t)*dy
-        const ix=Math.floor(ax),iy=Math.floor(ay),jx=Math.floor(bx),jy=Math.floor(by)
-        const wx=cubicWeights(ax-ix),wy=cubicWeights(ay-iy),vx=cubicWeights(bx-jx),vy=cubicWeights(by-jy)
-        const stride=width*4,offsetA=iy*stride+ix*4,offsetB=jy*stride+jx*4
-        const left=Math.max(1,1-ix,1-jx),top=Math.max(1,1-iy,1-jy)
-        const right=Math.min(width-2,width-2-ix,width-2-jx),bottom=Math.min(height-2,height-2-iy,height-2-jy)
-        data.set(t<.5?a:b)
-        for(let y=top;y<bottom;y++)for(let x=left;x<right;x++){
-          const p=(y*width+x)*4
-          for(let c=0;c<3;c++){
-            let av=0,bv=0
-            for(let row=0;row<4;row++){
-              const i=p+c+offsetA+(row-1)*stride-4,j=p+c+offsetB+(row-1)*stride-4
-              av+=wy[row]*(wx[0]*a[i]+wx[1]*a[i+4]+wx[2]*a[i+8]+wx[3]*a[i+12])
-              bv+=vy[row]*(vx[0]*b[j]+vx[1]*b[j+4]+vx[2]*b[j+8]+vx[3]*b[j+12])
+      function panFrame(a, b, width, height, dx, dy, t, data) {
+        const ax = -t * dx, ay = -t * dy, bx = (1 - t) * dx, by = (1 - t) * dy
+        const ix = Math.floor(ax), iy = Math.floor(ay), jx = Math.floor(bx), jy = Math.floor(by)
+        const wx = cubicWeights(ax - ix), wy = cubicWeights(ay - iy)
+        const vx = cubicWeights(bx - jx), vy = cubicWeights(by - jy)
+        const stride = width * 4
+        const left = Math.max(1, 1 - ix, 1 - jx), top = Math.max(1, 1 - iy, 1 - jy)
+        const right = Math.min(width - 2, width - 2 - ix, width - 2 - jx)
+        const bottom = Math.min(height - 2, height - 2 - iy, height - 2 - jy)
+        data.set(t < .5 ? a : b)
+        if (right <= left || bottom <= top) return
+        const count = (right - left) * 3
+        function horizontal(src, shift, weights) {
+          const rows = Array.from({ length: 4 }, () => new Float64Array(count))
+          const tags = new Int32Array(4).fill(-1)
+          return (y) => {
+            const slot = y & 3, row = rows[slot]
+            if (tags[slot] !== y) {
+              let out = 0, p = y * stride + (left + shift - 1) * 4
+              for (let x = left; x < right; x++, p += 4)
+                for (let c = 0; c < 3; c++) {
+                  const k = p + c
+                  row[out++] = weights[0] * src[k] + weights[1] * src[k + 4] +
+                    weights[2] * src[k + 8] + weights[3] * src[k + 12]
+                }
+              tags[slot] = y
             }
-            data[p+c]=av+(bv-av)*t
+            return row
           }
+        }
+        const first = horizontal(a, ix, wx), last = horizontal(b, jx, vx)
+        for (let y = top; y < bottom; y++) {
+          const a0 = first(y + iy - 1), a1 = first(y + iy), a2 = first(y + iy + 1), a3 = first(y + iy + 2)
+          const b0 = last(y + jy - 1), b1 = last(y + jy), b2 = last(y + jy + 1), b3 = last(y + jy + 2)
+          let i = 0, p = (y * width + left) * 4
+          for (let x = left; x < right; x++, p += 4)
+            for (let c = 0; c < 3; c++, i++) {
+              const av = wy[0] * a0[i] + wy[1] * a1[i] + wy[2] * a2[i] + wy[3] * a3[i]
+              const bv = vy[0] * b0[i] + vy[1] * b1[i] + vy[2] * b2[i] + vy[3] * b3[i]
+              data[p + c] = av + (bv - av) * t
+            }
         }
       }
 
@@ -1339,17 +1371,26 @@ void main(){
           gl.activeTexture(gl.TEXTURE1)
           gl.bindTexture(gl.TEXTURE_2D, residualTexture)
           gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, residual)
+          const same = historySize?.[0] === width && historySize?.[1] === height
+          if (same) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RED, gl.UNSIGNED_BYTE, residual)
+          else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, residual)
           gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
           gl.activeTexture(gl.TEXTURE2)
           gl.bindTexture(gl.TEXTURE_2D, motionTexture)
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, columns, rows, 0, gl.RGBA, gl.FLOAT, motion)
+          if (same) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, columns, rows, gl.RGBA, gl.FLOAT, motion)
+          else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, columns, rows, 0, gl.RGBA, gl.FLOAT, motion)
+          historySize = [width, height]
         }
         gl.activeTexture(gl.TEXTURE0)
         gl.bindTexture(gl.TEXTURE_2D, sourceTexture)
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
-        gl.uniform2f(gl.getUniformLocation(program, 'target'), frame.width, frame.height)
-        gl.uniform3f(gl.getUniformLocation(program, 'settings'), ...controls)
+        const width = src.videoWidth || src.width, height = src.videoHeight || src.height
+        const reusable = src instanceof HTMLCanvasElement || src instanceof HTMLVideoElement
+        if (reusable && sourceSize?.[0] === width && sourceSize?.[1] === height)
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src)
+        else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
+        sourceSize = reusable ? [width, height] : null
+        gl.uniform2f(targetUniform, frame.width, frame.height)
+        gl.uniform3f(settingsUniform, ...controls)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         if (gl.getError() !== gl.NO_ERROR) throw Error('The graphics device could not process this frame.')
       }
