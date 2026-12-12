@@ -1,0 +1,2479 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#101112" />
+    <title>4K Elite</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --bg: #101112;
+        --panel: #18191b;
+        --border: #2c2e30;
+        --fg: #f5f6f7;
+        --low: #a2a5a9;
+        --accent: #c5f681;
+        --radius: 18px;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Arial,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      select,
+      a {
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        border: 0;
+        text-decoration: none;
+      }
+      button,
+      a,
+      .row,
+      .group,
+      header,
+      footer,
+      .bar,
+      .tools,
+      .switch,
+      .line {
+        display: flex;
+        align-items: center;
+      }
+      button,
+      a {
+        background: transparent;
+        justify-content: center;
+        padding: 0;
+        gap: 9px;
+        font-weight: 550;
+        border-radius: 10px;
+        transition:
+          background 0.18s,
+          color 0.18s,
+          opacity 0.18s;
+      }
+      button:not(:disabled):hover,
+      a:hover {
+        background: #ffffff12;
+      }
+      button:disabled,
+      input:disabled,
+      select:disabled {
+        cursor: default;
+        opacity: 0.42;
+      }
+      button:focus-visible,
+      a:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      svg {
+        width: 19px;
+        height: 19px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+      header,
+      main,
+      footer {
+        width: min(1440px, 93%);
+        margin: auto;
+      }
+      header,
+      footer,
+      .row,
+      .bar {
+        justify-content: space-between;
+      }
+      header {
+        height: 92px;
+      }
+      .brand {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -1px;
+      }
+      .brand svg {
+        fill: var(--accent);
+        stroke: none;
+        width: 34px;
+        height: 32px;
+      }
+      .brand b {
+        font-weight: 400;
+        margin-left: 1px;
+        color: #d3d6d8;
+      }
+      .icon {
+        width: 36px;
+        height: 36px;
+        flex: none;
+        color: #c9cccf;
+      }
+      .group,
+      .tools {
+        gap: 10px;
+        min-width: 0;
+      }
+      #open {
+        padding: 9px 14px;
+        background: #27292b;
+        border: 1px solid #353739;
+      }
+      #open:hover {
+        background: #35383b;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 324px;
+        gap: 18px;
+      }
+      main > section,
+      aside,
+      dialog {
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--panel);
+      }
+      main > section {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        overflow: hidden;
+      }
+      aside {
+        padding: 23px;
+        display: flex;
+        flex-direction: column;
+      }
+      .bar {
+        padding: 12px 17px;
+        min-height: 62px;
+        gap: 8px;
+      }
+      #filename {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 550;
+        letter-spacing: -0.2px;
+      }
+      #spec,
+      .muted,
+      footer,
+      small {
+        font-size: 12px;
+        color: var(--low);
+        font-weight: 400;
+      }
+      #spec {
+        flex: none;
+      }
+      .tools {
+        gap: 5px;
+        flex: none;
+      }
+      #zoom {
+        height: 34px;
+        font-size: 12px;
+        min-width: 46px;
+        background: #292b2e;
+      }
+      #zoom[aria-pressed='true'] {
+        color: var(--accent);
+      }
+      #stage {
+        flex: 1;
+        min-height: 340px;
+        position: relative;
+        overflow: hidden;
+        background: #08090a;
+        isolation: isolate;
+        display: grid;
+        place-items: center;
+      }
+      #art,
+      #drop,
+      #view,
+      .plane,
+      video,
+      #frame,
+      #split {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #drop {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        padding-bottom: 4%;
+        cursor: pointer;
+      }
+      #drop.over,
+      #stage.over {
+        box-shadow: inset 0 0 0 2px var(--accent);
+      }
+      #art {
+        pointer-events: none;
+      }
+      #drop h1 {
+        margin: 0 0 7px;
+        font-size: clamp(25px, 2.6vw, 39px);
+        font-weight: 550;
+        letter-spacing: -1.6px;
+        line-height: 1.25;
+      }
+      #drop p {
+        margin: 0 0 24px;
+        color: #acb0b4;
+        font-size: 14px;
+      }
+      #browse {
+        background: #f4f5f6;
+        color: #111;
+        padding: 12px 21px;
+        border-radius: 12px;
+      }
+      #browse:hover {
+        background: #dfe3e5;
+      }
+      #view {
+        touch-action: none;
+        overflow: hidden;
+        margin: auto;
+      }
+      #view.zoomed {
+        cursor: grab;
+      }
+      .plane {
+        transform-origin: 0 0;
+      }
+      video,
+      #frame {
+        object-fit: fill;
+        display: block;
+      }
+      #mask {
+        position: absolute;
+        inset: 0;
+        clip-path: inset(0 0 0 50%);
+      }
+      #split {
+        appearance: none;
+        opacity: 0;
+        cursor: ew-resize;
+        margin: 0;
+        touch-action: none;
+      }
+      .zoomed #split {
+        width: 38px;
+        left: calc(var(--pos) - 19px);
+      }
+      #divider {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: var(--pos);
+        background: #fff;
+        width: 1.5px;
+        pointer-events: none;
+        box-shadow: 0 0 3px #0009;
+      }
+      #divider span {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        background: white;
+        color: #111;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        box-shadow: 0 1px 6px #0005;
+      }
+      #view:has(#split:focus-visible) #divider span {
+        outline: 3px solid var(--accent);
+      }
+      .tag {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        font-size: 11px;
+        padding: 4px 9px;
+        background: #101113cc;
+        border-radius: 6px;
+        pointer-events: none;
+      }
+      .tag.right {
+        left: auto;
+        right: 12px;
+      }
+      .controls {
+        padding: 14px 18px 12px;
+        display: grid;
+        gap: 9px;
+      }
+      .controls .row {
+        gap: 12px;
+      }
+      .time,
+      output,
+      #progressText {
+        font:
+          12px ui-monospace,
+          Consolas,
+          monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      #end {
+        color: var(--low);
+      }
+      #note {
+        overflow-wrap: anywhere;
+        color: var(--low);
+        font-size: 12px;
+        text-align: right;
+        margin-left: auto;
+      }
+      #note.error {
+        color: #ffafa4;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 0;
+        font-weight: 600;
+        letter-spacing: -0.45px;
+      }
+      aside h2 {
+        margin-bottom: 20px;
+      }
+      .line {
+        justify-content: space-between;
+        gap: 14px;
+        min-height: 40px;
+      }
+      .line + .line {
+        margin-top: 9px;
+      }
+      select {
+        background: #242628;
+        border: 1px solid #343639;
+        padding: 8px 30px 8px 11px;
+        appearance: none;
+        border-radius: 9px;
+        width: 150px;
+        font-size: 13px;
+      }
+      .select {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .select svg {
+        position: absolute;
+        right: 10px;
+        pointer-events: none;
+        width: 15px;
+      }
+      #resolution {
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.1px;
+        font-weight: 550;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid var(--border);
+        margin: 21px 0;
+      }
+      fieldset {
+        padding: 0;
+        border: 0;
+        margin: 0;
+        min-width: 0;
+      }
+      #tune {
+        color: var(--accent);
+        font-size: 12px;
+        padding: 6px 4px;
+      }
+      #reset {
+        color: var(--low);
+        font-size: 12px;
+        padding: 6px 8px;
+        margin-right: -7px;
+      }
+      label.tune {
+        display: block;
+        margin-top: 17px;
+      }
+      output {
+        color: #dfe2e4;
+      }
+      input[type='range'] {
+        appearance: none;
+        display: block;
+        background: linear-gradient(90deg, var(--track, var(--accent)) var(--pct), #3a3c40 var(--pct)) no-repeat
+          center / 100% 4px;
+        width: 100%;
+        height: 20px;
+        margin: 6px 0 0;
+        cursor: pointer;
+        border-radius: 4px;
+      }
+      input[type='range']::-webkit-slider-thumb {
+        appearance: none;
+        width: 7px;
+        height: 17px;
+        background: #f5f6f7;
+        border-radius: 4px;
+        box-shadow: 0 1px 4px #0007;
+      }
+      input[type='range']::-moz-range-thumb {
+        width: 7px;
+        height: 17px;
+        background: #f5f6f7;
+        border: 0;
+        border-radius: 4px;
+      }
+      #seek {
+        margin: 0;
+        --track: #f0f1f1;
+      }
+      .switch {
+        appearance: none;
+        width: 36px;
+        height: 21px;
+        background: #414346;
+        border-radius: 20px;
+        padding: 3px;
+        margin: 0;
+        cursor: pointer;
+        transition: background 0.15s;
+      }
+      .switch:before {
+        content: '';
+        background: #fff;
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        transition: transform 0.15s;
+      }
+      .switch:checked {
+        background: var(--accent);
+      }
+      .switch:checked:before {
+        transform: translateX(15px);
+        background: #151a10;
+      }
+      #actions {
+        margin-top: auto;
+        padding-top: 26px;
+      }
+      .primary {
+        width: 100%;
+        background: var(--accent);
+        color: #141910;
+        height: 48px;
+        border-radius: 12px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .primary:not(:disabled):hover,
+      a.primary:hover {
+        background: #d6ffa0;
+      }
+      #save {
+        margin-bottom: 10px;
+      }
+      #cancel {
+        color: #ffd1c7;
+        background: #452b28;
+        margin-top: 15px;
+      }
+      #progress {
+        height: 5px;
+        background: #3b3d40;
+        border-radius: 10px;
+        margin: 12px 0;
+        overflow: hidden;
+      }
+      #progress div {
+        background: var(--accent);
+        width: 0;
+        height: 100%;
+      }
+      #estimate {
+        text-align: center;
+        margin-top: 11px;
+        min-height: 18px;
+      }
+      footer {
+        padding: 17px 2px 25px;
+        font-size: 12px;
+        gap: 12px;
+      }
+      footer svg {
+        width: 15px;
+      }
+      dialog {
+        padding: 24px;
+        color: var(--fg);
+        max-width: min(92vw, 440px);
+      }
+      dialog::backdrop {
+        background: #000a;
+      }
+      dialog p {
+        color: #c5c7cb;
+      }
+      @media (max-width: 1000px) {
+        main {
+          grid-template-columns: minmax(0, 1fr) 292px;
+          gap: 12px;
+        }
+        aside {
+          padding: 18px;
+        }
+        select {
+          width: 135px;
+        }
+        #spec {
+          display: none;
+        }
+      }
+      @media (max-width: 780px) {
+        header {
+          height: 70px;
+        }
+        header,
+        main,
+        footer {
+          width: 94%;
+        }
+        main {
+          grid-template-columns: 1fr;
+        }
+        #stage {
+          flex: auto;
+          min-height: 0;
+          height: clamp(250px, 60vw, 410px);
+        }
+        .bar {
+          min-height: 48px;
+          padding: 7px 11px;
+        }
+        .controls {
+          padding: 9px 12px;
+        }
+        .bar > .group {
+          gap: 6px;
+        }
+        .controls .row {
+          gap: 7px;
+        }
+        aside {
+          padding: 19px;
+        }
+        aside h2 {
+          margin-bottom: 13px;
+        }
+        hr {
+          margin: 15px 0;
+        }
+        .line + .line {
+          margin-top: 5px;
+        }
+        select {
+          width: 155px;
+        }
+        #drop p {
+          font-size: 13px;
+        }
+        #drop h1 {
+          letter-spacing: -1px;
+        }
+        footer {
+          flex-wrap: wrap;
+        }
+        .tools {
+          gap: 1px;
+        }
+        #note {
+          font-size: 11px;
+        }
+        #actions {
+          padding-top: 20px;
+        }
+      }
+      @media (min-width: 781px) and (max-height: 930px) {
+        header {
+          height: 72px;
+        }
+        aside {
+          padding: 19px 22px;
+        }
+        aside h2 {
+          margin-bottom: 12px;
+        }
+        hr {
+          margin: 15px 0;
+        }
+        .line + .line {
+          margin-top: 5px;
+        }
+        label.tune {
+          margin-top: 12px;
+        }
+        #actions {
+          padding-top: 16px;
+        }
+        .line {
+          min-height: 37px;
+        }
+        footer {
+          padding-top: 12px;
+        }
+      }
+      @media (min-width: 781px) and (max-height: 790px) {
+        header {
+          height: 62px;
+        }
+        aside {
+          padding: 15px 20px;
+        }
+        aside h2 {
+          margin-bottom: 6px;
+        }
+        hr {
+          margin: 10px 0;
+        }
+        .line + .line {
+          margin-top: 4px;
+        }
+        label.tune {
+          margin-top: 7px;
+        }
+        #actions {
+          padding-top: 12px;
+        }
+        .line {
+          min-height: 34px;
+        }
+        .primary {
+          height: 43px;
+        }
+        #estimate {
+          margin-top: 7px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 32"><path d="M0 26 13 4h7L7 26zm10 0L23 4h7L17 26zm10 0L30 9l4 7-6 10z" /></svg>
+        <span>
+          4K
+          <b>Elite</b>
+        </span>
+      </div>
+      <div class="group">
+        <button id="open" hidden>
+          <i data-icon="folder"></i>
+          Replace
+        </button>
+        <button class="icon" id="help" aria-label="Help"><i data-icon="help"></i></button>
+      </div>
+    </header>
+    <main>
+      <section>
+        <div class="bar">
+          <div class="group">
+            <i data-icon="film"></i>
+            <span id="filename">Preview</span>
+            <span id="spec"></span>
+          </div>
+          <div class="tools" id="tools" hidden>
+            <button id="zoom" title="Inspect full resolution" aria-pressed="false">1:1</button>
+            <button
+              id="compare"
+              class="icon"
+              title="Toggle comparison"
+              aria-label="Toggle comparison"
+              aria-pressed="true"
+            >
+              <i data-icon="split"></i>
+            </button>
+            <button class="icon" id="snap" aria-label="Save 4K frame" title="Save 4K frame">
+              <i data-icon="camera"></i>
+            </button>
+          </div>
+        </div>
+        <div id="stage">
+          <canvas id="art"></canvas>
+          <div id="drop">
+            <h1>Drop a video here</h1>
+            <p>Choose a file to upscale to 4K</p>
+            <button id="browse">
+              <i data-icon="folder"></i>
+              Choose video
+            </button>
+          </div>
+          <div id="view" hidden style="--pos: 50%">
+            <div class="plane"><video muted playsinline preload="auto" disablepictureinpicture></video></div>
+            <div id="mask">
+              <div class="plane"><canvas id="frame"></canvas></div>
+            </div>
+            <div id="comparison">
+              <span class="tag">Source</span>
+              <span class="tag right">4K</span>
+              <input
+                id="split"
+                type="range"
+                aria-label="Comparison position"
+                min="0"
+                max="100"
+                step=".1"
+                value="50"
+              />
+              <div id="divider">
+                <span><i data-icon="arrows"></i></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="controls">
+          <input
+            type="range"
+            id="seek"
+            aria-label="Playhead"
+            value="0"
+            max="1"
+            step=".001"
+            disabled
+            style="--pct: 0%"
+          />
+          <div class="row">
+            <button id="play" class="icon" aria-label="Play" disabled><i data-icon="play"></i></button>
+            <span class="time">
+              <span id="current">0:00</span>
+              <span id="end">/ 0:00</span>
+            </span>
+            <span id="note" role="status"></span>
+          </div>
+        </div>
+      </section>
+      <aside>
+        <h2>Export settings</h2>
+        <fieldset id="settings">
+          <div class="line">
+            <span>Resolution</span>
+            <span id="resolution">3840 × 2160</span>
+          </div>
+          <label class="line">
+            Format
+            <span class="select">
+              <select id="format">
+                <option value="auto">Automatic</option>
+                <option value="mp4">MP4 / H.264</option>
+                <option value="webm">WebM / VP9</option>
+              </select>
+              <i data-icon="down"></i>
+            </span>
+          </label>
+          <label class="line">
+            Frame rate
+            <span class="select">
+              <select id="rate">
+                <option value="0">Source</option>
+                <option>24</option>
+                <option>25</option>
+                <option>30</option>
+                <option>50</option>
+                <option>60</option>
+              </select>
+              <i data-icon="down"></i>
+            </span>
+          </label>
+          <label class="line">
+            Quality
+            <span class="select">
+              <select id="quality">
+                <option value="20">Compact</option>
+                <option value="42" selected>High</option>
+                <option value="72">Maximum</option>
+              </select>
+              <i data-icon="down"></i>
+            </span>
+          </label>
+          <hr />
+          <div class="row">
+            <h2 style="margin: 0">Enhancement</h2>
+            <div class="group">
+              <button id="tune" disabled title="Compare reconstruction settings on this frame">Auto tune</button>
+              <button id="reset">Reset</button>
+            </div>
+          </div>
+          <label class="tune">
+            <span class="row">
+              Edge definition
+              <output for="edge"></output>
+            </span>
+            <input id="edge" type="range" value="30" />
+          </label>
+          <label class="tune">
+            <span class="row">
+              Fine detail
+              <output for="detail"></output>
+            </span>
+            <input id="detail" type="range" value="60" />
+          </label>
+          <label class="tune">
+            <span class="row">
+              Noise reduction
+              <output for="noise"></output>
+            </span>
+            <input id="noise" type="range" value="0" />
+          </label>
+          <hr />
+          <label class="line">
+            Keep audio
+            <input type="checkbox" id="sound" checked class="switch" />
+          </label>
+          <label class="line" id="diskrow" hidden>
+            Write directly to disk
+            <input type="checkbox" id="disk" class="switch" />
+          </label>
+        </fieldset>
+        <div id="actions">
+          <a id="save" class="primary" hidden>
+            <i data-icon="download"></i>
+            Save video
+          </a>
+          <button id="start" class="primary" disabled>
+            <i data-icon="export"></i>
+            <span>Export 4K</span>
+          </button>
+          <div id="estimate" class="muted">Select a video to begin</div>
+        </div>
+        <div id="working" hidden>
+          <div class="row">
+            <span id="phase">Preparing</span>
+            <span id="progressText"></span>
+          </div>
+          <div id="progress"><div></div></div>
+          <div id="speed" class="muted"></div>
+          <button id="cancel" class="primary">Cancel export</button>
+        </div>
+      </aside>
+    </main>
+    <footer>
+      <span class="group">
+        <i data-icon="lock"></i>
+        Processed on this device
+      </span>
+      <span id="engine"></span>
+    </footer>
+    <input id="file" type="file" accept="video/*,.mov,.mkv,.m4v,.webm,.mp4,.avi,.ogv" hidden />
+    <dialog id="info">
+      <div class="row">
+        <h2>Using 4K Elite</h2>
+        <button class="icon" aria-label="Close" onclick="this.closest('dialog').close()">
+          <i data-icon="close"></i>
+        </button>
+      </div>
+      <p>
+        Open a local video. Drag the comparison line to check edges. Use 1:1 to inspect individual output pixels
+        and drag the picture to pan. The camera saves a full-resolution PNG.
+      </p>
+      <p>
+        The long side becomes 3840 pixels. Portrait and square clips retain their shape. Stronger edges help
+        graphics. Lower detail and increase noise reduction for grainy footage.
+      </p>
+      <p>
+        Pause on a representative frame and choose Auto tune. It shrinks the frame, tries different reconstructions
+        and keeps the closest match in brightness and edge detail. The selected settings stay fixed for the whole
+        export.
+      </p>
+      <p>
+        Use a current desktop browser with WebCodecs. Input support depends on your browser. Standard MP4 tracks
+        can retain source timing and AAC audio. Other files may need a fixed frame rate and WebM audio conversion.
+      </p>
+      <p>
+        Exports run frame by frame. Keep this tab open. Direct writing saves memory on long videos. Audio
+        conversion can still require substantial memory. Output is 8-bit SDR. Upscaling cannot recover missing
+        original detail.
+      </p>
+    </dialog>
+    <script>
+      'use strict'
+      const $ = (id) => document.getElementById(id)
+      const paths = {
+        folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2H5L2 19V6m0 13q0 1 2 1h14q2 0 2-1l2-8h-2',
+        help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4.3 2.7q-1.3.5-1.3 2.3m0 3h.01',
+        film: 'M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1M7 3v18M17 3v18M3 8h4m-4 4h18M3 16h4M17 8h4m-4 8h4',
+        down: 'M6 9l6 6 6-6',
+        play: 'M6 4q0-1 1 0l13 8-13 8q-1 1-1 0Z',
+        pause: 'M8 5v14M16 5v14',
+        lock: 'M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2M7 10V7a5 5 0 0 1 10 0v3M12 15v2',
+        export: 'M12 16V3m-5 5 5-5 5 5M4 14v5q0 2 2 2h12q2 0 2-2v-5',
+        download: 'M12 3v13m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4',
+        split: 'M12 2v20M8 5H4q-2 0-2 2v10q0 2 2 2h4m8-14h4q2 0 2 2v10q0 2-2 2h-4',
+        camera: 'M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+        arrows: 'M8 8l-4 4 4 4m8-8 4 4-4 4',
+        close: 'M6 6l12 12M6 18 18 6',
+      }
+      const icon = (name) => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[name] + '"/></svg>'
+      document.querySelectorAll('i[data-icon]').forEach((i) => (i.outerHTML = icon(i.dataset.icon)))
+      const video = document.querySelector('video'),
+        frame = $('frame'),
+        stage = $('stage'),
+        view = $('view')
+      const clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
+        round = Math.round,
+        sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      function landscape() {
+        const canvas = $('art')
+        if (canvas.hidden) return
+        const w = (canvas.width = stage.clientWidth * 2),
+          h = (canvas.height = stage.clientHeight * 2),
+          c = canvas.getContext('2d')
+        const g = c.createRadialGradient(0.52 * w, h * 1.4, 0, w * 0.5, h, w * 0.8)
+        g.addColorStop(0, '#263128')
+        g.addColorStop(0.53, '#121715')
+        g.addColorStop(1, '#0b0d0e')
+        c.fillStyle = g
+        c.fillRect(0, 0, w, h)
+        for (let i = 0; i < 114; i++) {
+          const k = i / 114
+          c.beginPath()
+          for (let j = 0; j <= 400; j++) {
+            const x = j / 400,
+              p = x + k * 0.19
+            const y =
+              0.71 +
+              0.51 * k +
+              0.09 * Math.sin(7 * p - 1) +
+              0.065 * Math.sin(12 * p - 3 * k) -
+              0.22 * Math.exp(-Math.pow((x - 0.94 + 0.31 * k) / 0.16, 2)) +
+              0.024 * Math.sin(21 * p + 4 * k)
+            c.lineTo(w * x, h * y)
+          }
+          c.strokeStyle = 'rgba(188,239,147,' + (0.07 + 0.42 * Math.pow(Math.cos(5 * k), 6)) + ')'
+          c.lineWidth = 1.3
+          c.stroke()
+        }
+      }
+
+      const vertex =
+        '#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}'
+      const fragment = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D source;
+uniform vec2 target;
+uniform vec3 settings;
+out vec4 color;
+float lum(vec3 p){return dot(p,vec3(.2126,.7152,.0722));}
+vec4 cubic(float x){
+ float y=1.-x;
+ return vec4(-.5*x*y*y,1.-2.5*x*x+1.5*x*x*x,1.-2.5*y*y+1.5*y*y*y,-.5*y*x*x);
+}
+void main(){
+ vec2 size=vec2(textureSize(source,0));
+ vec2 pos=vec2(gl_FragCoord.x,target.y-gl_FragCoord.y)*size/target-.5;
+ vec2 f=fract(pos);
+ vec4 wx=cubic(f.x),wy=cubic(f.y);
+ vec3 t[16],base=vec3(0);
+ float l[16];
+ ivec2 start=ivec2(floor(pos))-1;
+ for(int j=0;j<4;j++){
+  vec3 row=vec3(0);
+  for(int i=0;i<4;i++){
+   int k=j*4+i;
+   t[k]=texelFetch(source,clamp(start+ivec2(i,j),ivec2(0),ivec2(size)-1),0).rgb;
+   l[k]=lum(t[k]);
+   row+=wx[i]*t[k];
+  }
+  base+=wy[j]*row;
+ }
+ vec3 lo=min(min(t[5],t[6]),min(t[9],t[10]));
+ vec3 hi=max(max(t[5],t[6]),max(t[9],t[10]));
+ float low=min(min(l[5],l[6]),min(l[9],l[10]));
+ float high=max(max(l[5],l[6]),max(l[9],l[10]));
+ float span=high-low;
+ vec2 axis=vec2(0);
+ float energy=0.;
+ vec3 blur=vec3(0);
+ float weight=0.;
+ float y=lum(base);
+ for(int j=1;j<3;j++)for(int i=1;i<3;i++){
+  int k=4*j+i;
+  vec2 grad=vec2(l[k+1]-l[k-1],l[k+4]-l[k-4]);
+  axis+=vec2(grad.x*grad.x-grad.y*grad.y,2.*grad.x*grad.y);
+  energy+=dot(grad,grad);
+  vec2 d=abs(vec2(i-1,j-1)-f);
+  float w=(1.-d.x)*(1.-d.y);
+  blur+=(t[k-1]+t[k+1]+t[k-4]+t[k+4])*.25*w;
+ }
+ float coherence=length(axis)/(energy+.0001);
+ vec2 unit=axis/max(length(axis),.000001);
+ float strength=coherence*smoothstep(.025,.19,span);
+ float flatness=1.-smoothstep(.006,.13,abs(y-lum(blur))+.24*sqrt(energy));
+ float noise=settings.z*flatness;
+ vec3 guided=vec3(0);
+ for(int j=0;j<4;j++)for(int i=0;i<4;i++){
+  vec2 d=vec2(i-1,j-1)-f;
+  float d2=dot(d,d);
+  float across2=.5*(d2+unit.x*(d.x*d.x-d.y*d.y)+2.*unit.y*d.x*d.y);
+  float r=d2+across2*(1.85*strength);
+  float w=max(0.,1.-r*.48);
+  w=w*w*w;
+  guided+=t[j*4+i]*w;
+  weight+=w;
+ }
+ guided/=max(weight,.00001);
+ vec3 result=mix(base,guided,settings.x*strength*.62);
+ result=mix(result,blur,noise*.74);
+ float delta=lum(result)-lum(blur);
+ float gain=smoothstep(.003,.028,abs(delta))*(1.-noise);
+ float detail=clamp(delta,-.085,.085)*gain*settings.y*.85;
+ float phase=clamp((lum(result)-low)/max(span,.001),0.,1.);
+ float edge=phase*(1.-phase)*(2.*phase-1.)*span;
+ result+=detail+edge*strength*settings.x*.86;
+ float limit=.003+span*.012+noise*.045;
+ color=vec4(clamp(result,lo-limit,hi+limit),1.);
+}`
+      let gl, program, sourceTexture, context2d, rotator
+      function renderer() {
+        gl = frame.getContext('webgl2', {
+          alpha: false,
+          antialias: false,
+          preserveDrawingBuffer: true,
+          depth: false,
+          stencil: false,
+        })
+        if (!gl) {
+          context2d = frame.getContext('2d', { alpha: false, willReadFrequently: true })
+          $('engine').textContent = 'CPU rendering'
+          return
+        }
+        program = gl.createProgram()
+        for (const [type, code] of [
+          [gl.VERTEX_SHADER, vertex],
+          [gl.FRAGMENT_SHADER, fragment],
+        ]) {
+          const shader = gl.createShader(type)
+          gl.shaderSource(shader, code)
+          gl.compileShader(shader)
+          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader))
+          gl.attachShader(program, shader)
+        }
+        gl.linkProgram(program)
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program))
+        gl.useProgram(program)
+        sourceTexture = gl.createTexture()
+        gl.bindTexture(gl.TEXTURE_2D, sourceTexture)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.disable(gl.DITHER)
+        $('engine').textContent = 'WebGL 2'
+      }
+      function cpuRender(src, edge, detail, noise) {
+        const w = frame.width,
+          h = frame.height,
+          c = context2d
+        c.imageSmoothingQuality = 'high'
+        c.drawImage(src, 0, 0, w, h)
+        const img = c.getImageData(0, 0, w, h),
+          pixels = img.data
+        const l = new Float32Array(w * h)
+        for (let i = 0, j = 0; i < l.length; i++, j += 4)
+          l[i] = pixels[j] * 0.213 + pixels[j + 1] * 0.715 + pixels[j + 2] * 0.072
+        const r = clamp(round(w / (src.videoWidth || src.displayWidth || src.width)), 1, 6),
+          s = r * w
+        for (let y = r; y < h - r; y++)
+          for (let i = y * w + r; i < (y + 1) * w - r; i++) {
+            const a = l[i - r],
+              b = l[i + r],
+              d = l[i - s],
+              e = l[i + s],
+              m = l[i]
+            const diff = m - (a + b + d + e) * 0.25,
+              dx = Math.abs(a - b),
+              dy = Math.abs(d - e)
+            const along = dx > dy ? (d + e) / 2 : (a + b) / 2
+            const v = clamp((dx + dy) / 45, 0, 1)
+            const change = clamp(
+              diff * (detail * 0.82 * v - noise * (1 - v)) + (m - along) * edge * v * 0.46,
+              -10,
+              10,
+            )
+            for (let j = i * 4; j < i * 4 + 3; j++) pixels[j] += change
+          }
+        c.putImageData(img, 0, 0)
+      }
+      function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100)) {
+        if (src === video && tracks?.vide?.rotated && gl) {
+          if (!rotator) rotator = document.createElement('canvas')
+          if (rotator.width !== video.videoWidth || rotator.height !== video.videoHeight) {
+            rotator.width = video.videoWidth
+            rotator.height = video.videoHeight
+          }
+          rotator.getContext('2d').drawImage(video, 0, 0)
+          src = rotator
+        }
+        if (context2d) return cpuRender(src, ...controls)
+        if (gl.isContextLost()) throw Error('Graphics context lost. Reload the page and try again.')
+        gl.viewport(0, 0, frame.width, frame.height)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
+        gl.uniform2f(gl.getUniformLocation(program, 'target'), frame.width, frame.height)
+        gl.uniform3f(gl.getUniformLocation(program, 'settings'), ...controls)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        if (gl.getError() !== gl.NO_ERROR) throw Error('The graphics device could not process this frame.')
+      }
+      const bytes = (...a) => Uint8Array.of(...a),
+        str = (s) => new TextEncoder().encode(s),
+        zero = (n) => new Uint8Array(n)
+      function concat(...parts) {
+        const out = zero(parts.reduce((n, p) => n + p.length, 0))
+        let offset = 0
+        for (const p of parts) {
+          out.set(p, offset)
+          offset += p.length
+        }
+        return out
+      }
+      const u16 = (n) => bytes(n >> 8, n),
+        u24 = (n) => bytes(n >> 16, n >> 8, n),
+        u32 = (n) => bytes(n >>> 24, n >>> 16, n >>> 8, n),
+        u64 = (n) => concat(u32(Math.floor(n / 4294967296)), u32(n))
+      const box = (name, ...p) => concat(u32(8 + p.reduce((n, b) => n + b.length, 0)), str(name), ...p)
+      const full = (name, v, flags, ...p) => box(name, bytes(v), u24(flags), ...p)
+      const read = (b, i) => new DataView(b.buffer, b.byteOffset + i, 4).getUint32(0)
+      const signed = (b, i) => read(b, i) | 0
+      const read64 = (b, i) => read(b, i) * 4294967296 + read(b, i + 4)
+      const tag = (b, i) => String.fromCharCode(...b.subarray(i, i + 4))
+      const slice = async (file, start, size) =>
+        new Uint8Array(await file.slice(start, start + size).arrayBuffer())
+      function* boxes(b) {
+        for (let i = 0; b && i + 8 <= b.length;) {
+          let n = read(b, i) || b.length - i,
+            h = 8
+          if (n === 1) {
+            n = read64(b, i + 8)
+            h = 16
+          }
+          if (n < h || n > b.length - i) break
+          yield [tag(b, i + 4), b.subarray(i + h, i + n)]
+          i += n
+        }
+      }
+      function child(b, ...names) {
+        for (const name of names) {
+          b = Array.from(boxes(b)).find((x) => x[0] === name)?.[1]
+          if (!b) return
+        }
+        return b
+      }
+      function parseTrack(track, fileSize, movieScale) {
+        const mdia = child(track, 'mdia'),
+          md = child(mdia, 'mdhd'),
+          type = tag(child(mdia, 'hdlr'), 8)
+        if (!['vide', 'soun'].includes(type)) return
+        const scale = read(md, md[0] ? 20 : 12),
+          table = child(mdia, 'minf', 'stbl')
+        const sz = child(table, 'stsz'),
+          desc = child(table, 'stsd'),
+          sc = child(table, 'stsc'),
+          st = child(table, 'stts'),
+          ct = child(table, 'ctts'),
+          sync = child(table, 'stss')
+        const wide = child(table, 'co64'),
+          offsets = wide || child(table, 'stco')
+        const count = read(sz, 8),
+          fixed = read(sz, 4)
+        if (!count || count > 3000000 || !scale || read(desc, 4) !== 1 || !read(sc, 4)) return
+        const samples = [],
+          keys = new Set()
+        for (let j = 0; sync && j < read(sync, 4); j++) keys.add(read(sync, 8 + j * 4) - 1)
+        let row = 0
+        for (let chunk = 1; chunk <= read(offsets, 4) && samples.length < count; chunk++) {
+          if (row + 1 < read(sc, 4) && read(sc, 20 + row * 12) === chunk) row++
+          let pos = wide ? read64(offsets, 8 + (chunk - 1) * 8) : read(offsets, 8 + (chunk - 1) * 4)
+          const n = read(sc, 12 + row * 12)
+          for (let k = 0; k < n && samples.length < count; k++) {
+            const i = samples.length,
+              size = fixed || read(sz, 12 + i * 4)
+            if (!size || pos + size > fileSize) return
+            samples.push({ pos, size, key: !sync || keys.has(i) })
+            pos += size
+          }
+        }
+        if (samples.length !== count) return
+        let duration = 0,
+          index = 0
+        for (let j = 0; j < read(st, 4); j++) {
+          const n = read(st, 8 + j * 8),
+            delta = read(st, 12 + j * 8)
+          if (n + index > count || !delta) return
+          for (let k = 0; k < n; k++) {
+            const s = samples[index++]
+            s.time = duration
+            s.delta = delta
+            duration += delta
+          }
+        }
+        if (index !== count) return
+        index = 0
+        for (let j = 0; ct && j < read(ct, 4); j++) {
+          const n = read(ct, 8 + j * 8),
+            shift = (ct[0] ? signed : read)(ct, 12 + j * 8)
+          if (n + index > count) return
+          for (let k = 0; k < n; k++) samples[index++].time += shift
+        }
+        const edit = child(track, 'edts', 'elst')
+        let skip = 0,
+          delay = 0
+        if (edit && read(edit, 4)) {
+          const large = edit[0] === 1
+          if (read(edit, 4) > 2) return
+          for (let i = 0; i < read(edit, 4); i++) {
+            const p = 8 + i * (large ? 20 : 12)
+            const start = large ? read64(edit, p + 8) : signed(edit, p + 4)
+            if (start === -1 || start > Number.MAX_SAFE_INTEGER)
+              delay += (large ? read64 : read)(edit, p) / movieScale
+            else if (i === read(edit, 4) - 1) skip = start
+            else return
+          }
+        }
+        const codec = tag(desc, 12),
+          tk = child(track, 'tkhd'),
+          m = tk[0] ? 52 : 40
+        const rotated = signed(tk, m) !== 65536 || signed(tk, m + 16) !== 65536
+        let config
+        if (type === 'vide' && !rotated) {
+          const ext = desc.subarray(94)
+          if (['avc1', 'avc3'].includes(codec)) {
+            const description = child(ext, 'avcC')
+            if (description)
+              config = {
+                codec:
+                  codec +
+                  '.' +
+                  Array.from(description.slice(1, 4), (v) => v.toString(16).padStart(2, '0')).join(''),
+                description,
+              }
+          }
+        }
+        return {
+          samples,
+          type,
+          scale,
+          duration,
+          desc,
+          codec,
+          skip,
+          delay,
+          config,
+          rotated,
+          fps: (count * scale) / duration,
+        }
+      }
+      function ebmlNumber(b, pos, id = false) {
+        const first = b[pos]
+        if (!first) throw Error('Invalid WebM header')
+        const n = 1 + Math.clz32(first) - 24
+        let value = id ? first : first & (255 >> n)
+        for (let i = 1; i < n; i++) value = value * 256 + b[pos + i]
+        return [value, pos + n]
+      }
+      function* elements(b) {
+        for (let i = 0; i < b.length;) {
+          const [id, next] = ebmlNumber(b, i, true),
+            [size, start] = ebmlNumber(b, next)
+          if (!Number.isFinite(size)) return
+          yield [id, b.subarray(start, start + size)]
+          i = start + size
+        }
+      }
+      function webmInfo(b) {
+        const info = { silent: true }
+        for (const [id, segment] of elements(b))
+          if (id === 0x18538067) {
+            for (const [key, tracks] of elements(segment))
+              if (key === 0x1654ae6b) {
+                for (const [entry, data] of elements(tracks))
+                  if (entry === 0xae) {
+                    let type, duration
+                    for (const [field, value] of elements(data)) {
+                      if (field === 0x83) type = value[0]
+                      if (field === 0x23e383) duration = value.reduce((v, x) => v * 256 + x, 0)
+                    }
+                    if (type === 2) info.silent = false
+                    if (type === 1 && duration > 1000000) info.nominal = 1e9 / duration
+                  }
+                return info
+              }
+          }
+      }
+      async function inspect(file) {
+        for (let pos = 0; pos + 8 <= file.size;) {
+          const header = await slice(file, pos, 16)
+          const name = tag(header, 4),
+            large = read(header, 0) === 1,
+            n = large ? read64(header, 8) : read(header, 0),
+            h = large ? 16 : 8
+          if (pos === 0 && read(header, 0) === 0x1a45dfa3) return webmInfo(await slice(file, 0, 1048576))
+          if (n < h || n > file.size - pos) return
+          if (name === 'moov' && n < 96000000) {
+            const data = await slice(file, pos + h, n - h),
+              mv = child(data, 'mvhd')
+            const scale = read(mv, mv[0] ? 20 : 12)
+            if (child(data, 'mvex')) return
+            const tracks = {}
+            for (const [key, b] of boxes(data))
+              if (key === 'trak') {
+                const t = parseTrack(b, file.size, scale)
+                if (t && !tracks[t.type]) tracks[t.type] = t
+                if (!t && tag(child(b, 'mdia', 'hdlr'), 8) === 'soun') tracks.otherSound = true
+              }
+            return tracks
+          }
+          if (pos === 0 && !['ftyp', 'wide', 'free', 'mdat', 'skip'].includes(name)) return
+          pos += n
+        }
+      }
+      function packetReader(file) {
+        let data = zero(0),
+          start = -1
+        return async (s) => {
+          if (s.pos < start || s.pos + s.size > start + data.length) {
+            start = s.pos
+            data = await slice(file, start, Math.max(s.size, 2097152))
+          }
+          return data.subarray(s.pos - start, s.pos - start + s.size)
+        }
+      }
+
+      const matrix = concat(u32(65536), zero(12), u32(65536), zero(12), u32(1073741824))
+      const movieHz = 1000
+      function tableBytes(rows, columns) {
+        const b = zero(rows.length * columns * 4),
+          view = new DataView(b.buffer)
+        rows.forEach((row, i) => row.forEach((n, j) => view.setUint32(4 * (i * columns + j), n)))
+        return b
+      }
+      function mp4Track(track, length) {
+        const { samples, scale, desc } = track,
+          isVideo = track.type === 'vide',
+          id = isVideo ? 1 : 2
+        const w = isVideo ? frame.width : 0,
+          h = isVideo ? frame.height : 0
+        const durations = [],
+          keys = [],
+          sizes = zero(samples.length * 4),
+          offsets = zero(samples.length * 8)
+        const sz = new DataView(sizes.buffer),
+          co = new DataView(offsets.buffer)
+        let total = 0
+        samples.forEach((s, i) => {
+          total += s.delta
+          if (durations.at(-1)?.[1] === s.delta) durations.at(-1)[0]++
+          else durations.push([1, s.delta])
+          if (s.key) keys.push([i + 1])
+          sz.setUint32(4 * i, s.size)
+          co.setBigUint64(8 * i, BigInt(s.pos))
+        })
+        const start = round((track.delay || 0) * movieHz),
+          skip = track.skip || 0
+        const visible = Math.max(1, Math.min(length - start, round(((total - skip) * movieHz) / scale)))
+        const tkhd = full(
+          'tkhd',
+          0,
+          7,
+          zero(8),
+          u32(id),
+          zero(4),
+          u32(visible + start),
+          zero(12),
+          u16(isVideo ? 0 : 256),
+          zero(2),
+          matrix,
+          u32(w * 65536),
+          u32(h * 65536),
+        )
+        const edit = box(
+          'edts',
+          full(
+            'elst',
+            0,
+            0,
+            u32(start ? 2 : 1),
+            start ? concat(u32(start), u32(-1), u32(65536)) : zero(0),
+            u32(visible),
+            u32(skip),
+            u32(65536),
+          ),
+        )
+        const mdhd = full('mdhd', 1, 0, zero(16), u32(scale), u64(total), u16(0x55c4), zero(2))
+        const hdlr = full('hdlr', 0, 0, zero(4), str(track.type), zero(12), str(isVideo ? 'Video\0' : 'Audio\0'))
+        const header = isVideo ? full('vmhd', 0, 1, zero(8)) : full('smhd', 0, 0, zero(4))
+        const dinf = box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1)))
+        const stbl = box(
+          'stbl',
+          box('stsd', desc),
+          full('stts', 0, 0, u32(durations.length), tableBytes(durations, 2)),
+          isVideo ? full('stss', 0, 0, u32(keys.length), tableBytes(keys, 1)) : zero(0),
+          full('stsc', 0, 0, u32(1), u32(1), u32(1), u32(1)),
+          full('stsz', 0, 0, u32(0), u32(samples.length), sizes),
+          full('co64', 0, 0, u32(samples.length), offsets),
+        )
+        return box('trak', tkhd, edit, box('mdia', mdhd, hdlr, box('minf', header, dinf, stbl)))
+      }
+      function videoDescription(avcc) {
+        const entry = box(
+          'avc1',
+          zero(6),
+          u16(1),
+          zero(16),
+          u16(frame.width),
+          u16(frame.height),
+          u32(0x480000),
+          u32(0x480000),
+          zero(4),
+          u16(1),
+          zero(32),
+          u16(24),
+          u16(65535),
+          box('avcC', new Uint8Array(avcc)),
+        )
+        return concat(zero(4), u32(1), entry)
+      }
+      class Output {
+        constructor(stream) {
+          this.stream = stream
+          this.parts = []
+          this.size = 0
+          this.buffer = []
+          this.pending = 0
+        }
+        async add(b) {
+          this.size += b.length
+          this.pending += b.length
+          this.buffer.push(b)
+          if (this.pending >= 2097152 || this.buffer.length > 500) await this.flush()
+        }
+        async flush() {
+          if (!this.pending) return
+          const b = new Blob(this.buffer)
+          if (this.stream) await this.stream.write(b)
+          else this.parts.push(b)
+          this.pending = 0
+          this.buffer = []
+        }
+        async finish(prefix, type) {
+          await this.flush()
+          if (this.stream) {
+            if (prefix) await this.stream.write({ type: 'write', position: 0, data: prefix })
+            await this.stream.close()
+          } else return new Blob(prefix ? [prefix, ...this.parts] : this.parts, { type })
+        }
+      }
+      class MP4 {
+        constructor(out, audio, duration) {
+          this.out = out
+          this.audio = audio
+          this.index = 0
+          this.duration = duration
+          this.track = { samples: [], type: 'vide', scale: 1000000 }
+          this.ftyp = box('ftyp', str('isom'), u32(512), str('isomiso6avc1mp41'))
+          this.head = this.ftyp.length + 16
+          this.read = packetReader(file)
+          if (audio) this.sound = { ...audio, samples: [] }
+        }
+        async begin() {
+          if (this.out.stream) await this.out.add(zero(this.head))
+        }
+        async audioUntil(time) {
+          const a = this.audio
+          if (!a) return
+          while (this.index < a.samples.length) {
+            const s = a.samples[this.index]
+            if ((s.time - a.skip) / a.scale + a.delay > time) break
+            const b = await this.read(s)
+            this.sound.samples.push({ ...s, pos: this.out.size + (this.out.stream ? 0 : this.head) })
+            await this.out.add(b)
+            this.index++
+          }
+        }
+        async push(p) {
+          if (p.desc) this.track.desc = videoDescription(p.desc)
+          const prev = this.track.samples.at(-1)
+          if (prev) {
+            prev.delta = p.time - prev.time
+            if (prev.delta <= 0) throw Error('The encoder reordered frames. Try WebM instead.')
+          }
+          await this.audioUntil(p.time / 1e6)
+          this.track.samples.push({
+            key: p.key,
+            size: p.data.length,
+            pos: this.out.size + (this.out.stream ? 0 : this.head),
+            time: p.time,
+          })
+          await this.out.add(p.data)
+        }
+        async finish() {
+          await this.audioUntil(Infinity)
+          if (!this.track.desc) throw Error('Missing H.264 configuration. Try WebM.')
+          const last = this.track.samples.at(-1)
+          last.delta = Math.max(1, this.duration - last.time)
+          const len = round(this.duration / 1000)
+          const mv = full(
+            'mvhd',
+            0,
+            0,
+            zero(8),
+            u32(movieHz),
+            u32(len),
+            u32(65536),
+            u16(256),
+            zero(10),
+            matrix,
+            zero(24),
+            u32(3),
+          )
+          const prefix = concat(
+            this.ftyp,
+            u32(1),
+            str('mdat'),
+            u64(this.out.size - (this.out.stream ? this.head : 0) + 16),
+          )
+          await this.out.add(
+            box('moov', mv, mp4Track(this.track, len), this.sound ? mp4Track(this.sound, len) : zero(0)),
+          )
+          return this.out.finish(prefix, 'video/mp4')
+        }
+      }
+      function integer(n) {
+        let len = 1
+        while (n >= 256 ** len) len++
+        return u64(n).slice(8 - len)
+      }
+      function element(id, data) {
+        if (typeof data === 'string') data = str(data)
+        if (typeof data === 'number') data = integer(data)
+        let k = 1
+        while (data.length >= 128 ** k - 1) k++
+        return concat(integer(id), integer(128 ** k + data.length), data)
+      }
+      function float(n) {
+        const b = zero(8)
+        new DataView(b.buffer).setFloat64(0, n)
+        return b
+      }
+      const group = (id, ...parts) => element(id, concat(...parts))
+      class WebM {
+        constructor(out, audio, duration, fps) {
+          this.out = out
+          this.audio = audio
+          this.index = 0
+          this.duration = duration
+          this.fps = fps
+          this.cues = []
+          this.blocks = []
+          this.base = 0
+        }
+        async begin() {
+          const e = element,
+            a = this.audio
+          await this.out.add(
+            group(
+              0x1a45dfa3,
+              e(0x4286, 1),
+              e(0x42f7, 1),
+              e(0x42f2, 4),
+              e(0x42f3, 8),
+              e(0x4282, 'webm'),
+              e(0x4287, 4),
+              e(0x4285, 2),
+            ),
+          )
+          await this.out.add(concat(u32(0x18538067), bytes(1, 255, 255, 255, 255, 255, 255, 255)))
+          this.origin = this.out.size
+          await this.out.add(
+            group(
+              0x1549a966,
+              e(0x2ad7b1, 1000000),
+              e(0x4489, float(this.duration / 1000)),
+              e(0x4d80, '4K Elite'),
+              e(0x5741, '4K Elite'),
+            ),
+          )
+          const v = group(
+            0xae,
+            e(0xd7, 1),
+            e(0x73c5, 1),
+            e(0x83, 1),
+            e(0x86, 'V_VP9'),
+            e(0x23e383, round(1e9 / this.fps)),
+            group(0xe0, e(0xb0, frame.width), e(0xba, frame.height)),
+          )
+          const sound = a
+            ? group(
+                0xae,
+                e(0xd7, 2),
+                e(0x73c5, 2),
+                e(0x83, 2),
+                e(0x86, 'A_OPUS'),
+                e(0x63a2, a.header),
+                e(0x56aa, a.delay),
+                e(0x56bb, 80000000),
+                group(0xe1, e(0xb5, float(48000)), e(0x9f, a.channels)),
+              )
+            : zero(0)
+          await this.out.add(group(0x1654ae6b, v, sound))
+        }
+        block(track, time, key, data) {
+          this.blocks.push(
+            element(0xa3, concat(bytes(128 + track), u16(time - this.base), bytes(key ? 128 : 0), data)),
+          )
+        }
+        audioUntil(t) {
+          const list = this.audio?.packets
+          while (list && this.index < list.length && list[this.index].time < t) {
+            const p = list[this.index++]
+            this.block(2, p.time, true, p.data)
+          }
+        }
+        async cluster() {
+          if (!this.blocks.length) return
+          this.cues.push(
+            group(
+              0xbb,
+              element(0xb3, this.base),
+              group(0xb7, element(0xf7, 1), element(0xf1, this.out.size - this.origin)),
+            ),
+          )
+          await this.out.add(group(0x1f43b675, element(0xe7, this.base), ...this.blocks))
+          this.blocks = []
+        }
+        async push(p) {
+          const t = round(p.time / 1000)
+          this.audioUntil(t)
+          if (p.key) {
+            await this.cluster()
+            this.base = t
+          }
+          this.block(1, t, p.key, p.data)
+        }
+        async finish() {
+          this.audioUntil(this.duration / 1000)
+          await this.cluster()
+          await this.out.add(group(0x1c53bb6b, ...this.cues))
+          return this.out.finish(null, 'video/webm')
+        }
+      }
+      function packet(chunk) {
+        const b = zero(chunk.byteLength)
+        chunk.copyTo(b)
+        return b
+      }
+      async function opus() {
+        if (!window.AudioEncoder) throw Error('Opus encoding unavailable. Use MP4 with AAC or turn off audio.')
+        const ctx = new OfflineAudioContext(2, 1, 48000)
+        let decoded
+        try {
+          decoded = await ctx.decodeAudioData(await file.arrayBuffer())
+        } catch {
+          throw Error('Could not decode the audio. If this clip is silent, turn off Keep audio.')
+        }
+        check()
+        const channels = Math.min(2, decoded.numberOfChannels)
+        const result = {
+          channels,
+          packets: [],
+          header: concat(str('OpusHead'), bytes(1, channels, 56, 1, 128, 187, 0, 0, 0, 0, 0)),
+        }
+        let failure
+        const enc = new AudioEncoder({
+          output: (c, m) => {
+            if (m.decoderConfig?.description) result.header = new Uint8Array(m.decoderConfig.description)
+            result.packets.push({ time: round(c.timestamp / 1000), data: packet(c) })
+          },
+          error: (e) => (failure = e),
+        })
+
+        try {
+          enc.configure({
+            codec: 'opus',
+            sampleRate: 48000,
+            numberOfChannels: channels,
+            bitrate: channels === 1 ? 96000 : 192000,
+          })
+          for (let p = 0; p < decoded.length; p += 960) {
+            check()
+            const n = Math.min(960, decoded.length - p),
+              data = new Float32Array(n * channels)
+            for (let i = 0; i < channels; i++) decoded.copyFromChannel(data.subarray(n * i, n * (i + 1)), i, p)
+            const chunk = new AudioData({
+              format: 'f32-planar',
+              sampleRate: 48000,
+              numberOfFrames: n,
+              numberOfChannels: channels,
+              timestamp: round((p * 1e6) / 48000),
+              data,
+            })
+            enc.encode(chunk)
+            chunk.close()
+            if (enc.encodeQueueSize > 64) await sleep(4)
+            if (failure) throw failure
+          }
+          await enc.flush()
+        } finally {
+          if (enc.state !== 'closed') enc.close()
+        }
+        if (!result.packets.length) throw Error('No audio packets were encoded.')
+        const origin = result.packets[0].time
+        result.packets.forEach((p) => (p.time -= origin))
+        result.delay = round(((result.header[10] + result.header[11] * 256) * 1e9) / 48000)
+        return result
+      }
+
+      let fullWidth,
+        fullHeight,
+        file,
+        tracks,
+        objectURL,
+        plan,
+        busy = false,
+        cancelled = false,
+        revision = 0,
+        planning = 0,
+        zoom = false,
+        panX = 0,
+        panY = 0,
+        drag,
+        previewID = 0
+      const rate = () => +$('rate').value || tracks?.vide?.fps || tracks?.nominal || 30
+      const formatSize = (n) =>
+        n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : Math.max(0.1, n / 1e6).toFixed(1) + ' MB'
+      function clock(t) {
+        t = Math.floor(Math.max(0, t) || 0)
+        return (
+          (t >= 3600 ? Math.floor(t / 3600) + ':' : '') +
+          String(Math.floor(t / 60) % 60).padStart(t >= 3600 ? 2 : 1, '0') +
+          ':' +
+          String(t % 60).padStart(2, '0')
+        )
+      }
+      function note(msg, err = false) {
+        $('note').textContent = msg
+        $('note').classList.toggle('error', err)
+      }
+      function check() {
+        if (cancelled) throw new DOMException('Cancelled', 'AbortError')
+      }
+      function clearSave() {
+        const save = $('save')
+        if (save.href) URL.revokeObjectURL(save.href)
+        save.removeAttribute('href')
+        save.hidden = true
+      }
+      function setBusy(value) {
+        busy = value
+        for (const id of ['settings', 'open', 'play', 'seek', 'snap']) $(id).disabled = value
+        $('working').hidden = !value
+        $('actions').hidden = value
+        if (value) {
+          $('phase').textContent = 'Preparing'
+          $('progressText').textContent = ''
+          $('progress').firstElementChild.style.width = '0%'
+          $('speed').textContent = ''
+          $('cancel').disabled = false
+        }
+      }
+      function mediaEvent(name) {
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => done(Error('The browser timed out reading this video.')), 20000)
+          const fail = () => done(Error('This browser cannot decode the video. Try a different format.'))
+          function done(e) {
+            clearTimeout(timer)
+            video.removeEventListener('error', fail)
+            video.removeEventListener(name, done)
+            if (e instanceof Error) reject(e)
+            else resolve()
+          }
+          video.addEventListener(name, done)
+          video.addEventListener('error', fail)
+        })
+      }
+      async function seek(time) {
+        if (Math.abs(video.currentTime - time) < 0.000001 && !video.seeking && video.readyState >= 2) return
+        const ready = mediaEvent('seeked')
+        video.currentTime = clamp(time, 0, video.duration)
+        await ready
+      }
+      async function* decodeTrack(t) {
+        const queue = [],
+          readSample = packetReader(file)
+        let error,
+          index = 0,
+          finished = false,
+          flushing = false
+        const decoder = new VideoDecoder({ output: (f) => queue.push(f), error: (e) => (error = e) })
+        try {
+          decoder.configure(t.config)
+          while (true) {
+            check()
+            if (error) throw error
+            while (index < t.samples.length && queue.length < 3 && decoder.decodeQueueSize < 6) {
+              const s = t.samples[index++],
+                data = await readSample(s)
+              decoder.decode(
+                new EncodedVideoChunk({
+                  type: s.key ? 'key' : 'delta',
+                  timestamp: round(((s.time - t.skip) / t.scale + t.delay) * 1e6),
+                  duration: round((s.delta / t.scale) * 1e6),
+                  data,
+                }),
+              )
+            }
+            if (index === t.samples.length && !flushing) {
+              flushing = true
+              decoder.flush().then(
+                () => (finished = true),
+                (e) => (error = e),
+              )
+            }
+            if (queue.length) {
+              const f = queue.shift()
+              try {
+                yield f
+              } finally {
+                f.close()
+              }
+            } else if (finished) break
+            else await sleep(2)
+          }
+        } finally {
+          if (decoder.state !== 'closed') decoder.close()
+          queue.forEach((f) => f.close())
+        }
+      }
+      async function* pictures(p) {
+        const t = tracks?.vide
+        if (
+          p.native &&
+          t?.config &&
+          window.VideoDecoder &&
+          (await VideoDecoder.isConfigSupported(t.config)).supported
+        ) {
+          let last = -1
+          for await (const f of decodeTrack(t)) {
+            const time = last < 0 ? 0 : f.timestamp
+            if (time > last && time < p.duration) {
+              last = time
+              yield { src: f, time }
+            }
+          }
+          return
+        }
+        if (p.native) {
+          const times = t.samples
+            .map((s) => round(((s.time - t.skip) / t.scale + t.delay) * 1e6))
+            .sort((a, b) => a - b)
+          let last = -1
+          for (let i = 0; i < times.length; i++) {
+            const time = i === 0 ? 0 : times[i]
+            if (time <= last || time >= p.duration) continue
+            const next = Math.min(times[i + 1] ?? p.duration, p.duration)
+            await seek((time + Math.max(0, next - time) * 0.25) / 1e6)
+            yield { src: video, time }
+            last = time
+          }
+        } else {
+          for (let i = 0; i < p.count; i++) {
+            const time = round((i * 1e6) / p.fps)
+            await seek(Math.min(time + (tracks?.nominal ? 250000 / tracks.nominal : 100), p.duration - 1) / 1e6)
+            yield { src: video, time }
+          }
+        }
+      }
+      async function choosePlan() {
+        if (!file || busy || view.hidden) return
+        const id = ++planning
+        plan = null
+        $('start').disabled = true
+        clearSave()
+        note('')
+        try {
+          if (!window.VideoEncoder || !window.VideoFrame)
+            throw Error('4K export needs WebCodecs. Open this file in a current desktop browser.')
+          const fps = rate(),
+            native = !+$('rate').value && !!tracks?.vide
+          const duration = round(
+            (native
+              ? Math.min(video.duration, tracks.vide.duration / tracks.vide.scale + tracks.vide.delay)
+              : video.duration) * 1e6,
+          )
+          const count = native
+            ? tracks.vide.samples.length
+            : Math.max(
+                1,
+                tracks?.nominal && !+$('rate').value
+                  ? round((duration * fps) / 1e6)
+                  : Math.ceil((duration * fps) / 1e6 - 0.0001),
+              )
+          const sound = $('sound').checked && !$('sound').disabled
+          const copy = tracks?.soun?.codec === 'mp4a' && child(tracks.soun.desc.subarray(44), 'esds')
+          const bitrate = round(+$('quality').value * 1e6 * clamp(fps / 30, 1, 1.6))
+          const base = { width: fullWidth, height: fullHeight, bitrate, framerate: fps, latencyMode: 'realtime' }
+          let chosen
+          for (const format of $('format').value === 'auto' ? ['mp4', 'webm'] : [$('format').value]) {
+            if (format === 'mp4' && sound && !copy) continue
+            if (format === 'webm' && sound && !window.AudioEncoder) continue
+            const level = fullWidth * fullHeight > 8912896 ? '3c' : fps > 30.01 ? '34' : '33'
+            for (const codec of format === 'mp4'
+              ? ['avc1.6400' + level, 'avc1.4d00' + level, 'avc1.4200' + level]
+              : ['vp09.00.' + (level === '3c' ? '60' : level === '34' ? '52' : '51') + '.08']) {
+              const config = { ...base, codec }
+              if (format === 'mp4') config.avc = { format: 'avc' }
+              if ((await VideoEncoder.isConfigSupported(config)).supported) {
+                chosen = { format, config, duration, count, fps, native, sound }
+                break
+              }
+            }
+            if (chosen) break
+          }
+          if (id !== planning) return
+          if (!chosen)
+            throw Error(
+              $('format').value === 'mp4' && sound && !copy
+                ? 'MP4 needs compatible AAC audio. Select Automatic or turn off audio.'
+                : 'No compatible 4K encoder. Try another format or a lower frame rate.',
+            )
+          plan = chosen
+          $('start').disabled = false
+          $('estimate').textContent =
+            (plan.format === 'mp4' ? 'MP4' : 'WebM') +
+            '  /  ' +
+            (bitrate / 1e6).toFixed(0) +
+            ' Mbps  /  ~' +
+            formatSize((bitrate * duration) / 8e6)
+          if (!native && !tracks?.nominal && !+$('rate').value) note('Source rate unknown. Using 30 fps.')
+        } catch (e) {
+          if (id === planning) {
+            note(e.message, true)
+            $('estimate').textContent = 'Export unavailable'
+          }
+        }
+      }
+      async function convert() {
+        if (!plan || busy) return
+        const p = plan,
+          position = video.currentTime,
+          filename = file.name.replace(/\.[^.]+$/, '') + '-4K.' + p.format
+        let stream, encoder, failure, wake
+        cancelled = false
+        video.pause()
+        previewSize(false)
+        clearSave()
+        note('')
+        setBusy(true)
+        compareView()
+        try {
+          if ($('disk').checked && window.showSaveFilePicker) {
+            const handle = await showSaveFilePicker({
+              suggestedName: filename,
+              types: [{ description: 'Video', accept: { ['video/' + p.format]: ['.' + p.format] } }],
+            })
+            stream = await handle.createWritable()
+          }
+          wake = await navigator.wakeLock?.request('screen').catch(() => null)
+          const out = new Output(stream)
+          $('phase').textContent = 'Preparing audio'
+          const a = p.sound ? (p.format === 'mp4' ? tracks.soun : await opus()) : null
+          const writer = p.format === 'mp4' ? new MP4(out, a, p.duration) : new WebM(out, a, p.duration, p.fps)
+          await writer.begin()
+          const packets = []
+          let written = 0
+          encoder = new VideoEncoder({
+            output: (c, m) =>
+              packets.push({
+                data: packet(c),
+                time: c.timestamp,
+                key: c.type === 'key',
+                desc: m.decoderConfig?.description,
+              }),
+            error: (e) => (failure = e),
+          })
+          encoder.configure(p.config)
+          const drain = async () => {
+            while (packets.length) {
+              check()
+              await writer.push(packets.shift())
+              written++
+            }
+            if (failure) throw failure
+          }
+          let index = 0,
+            lastKey = -Infinity,
+            lastUI = 0
+          const started = performance.now()
+          $('phase').textContent = 'Exporting 4K'
+          for await (const { src, time } of pictures(p)) {
+            check()
+            while (encoder.encodeQueueSize >= 3) {
+              await sleep(5)
+              check()
+              await drain()
+            }
+            await drain()
+            render(src)
+            const f = new VideoFrame(frame, {
+              timestamp: time,
+              duration: Math.min(round(1e6 / p.fps), p.duration - time),
+            })
+            const keyFrame = time - lastKey >= 1999900
+            if (keyFrame) lastKey = time
+            try {
+              encoder.encode(f, { keyFrame })
+            } finally {
+              f.close()
+            }
+            index++
+            const now = performance.now()
+            if (now - lastUI > 120 || index === p.count) {
+              const done = Math.min(0.999, (time + 1e6 / p.fps) / p.duration),
+                elapsed = (now - started) / 1000
+              $('progressText').textContent = Math.floor(done * 100) + '%'
+              $('progress').firstElementChild.style.width = done * 100 + '%'
+              $('speed').textContent =
+                index +
+                ' frames' +
+                (elapsed > 1
+                  ? '  /  ' +
+                    (index / elapsed).toFixed(1) +
+                    ' fps  /  ' +
+                    clock((elapsed * (1 - done)) / done) +
+                    ' left'
+                  : '')
+              updateTime(time / 1e6)
+              lastUI = now
+              await sleep(0)
+            }
+          }
+          if (!index) throw Error('No frames were decoded.')
+          $('phase').textContent = 'Finalizing file'
+          await encoder.flush()
+          await drain()
+          check()
+          if (written !== index) throw Error('Encoder skipped frames. Try a different format or lower frame rate.')
+          $('cancel').disabled = true
+          const blob = await writer.finish()
+          if (blob) {
+            $('save').href = URL.createObjectURL(blob)
+            $('save').download = filename
+            $('save').hidden = false
+          }
+          note((blob ? 'Ready' : 'Saved') + '  /  ' + index + ' frames  /  ' + formatSize(blob?.size || out.size))
+        } catch (e) {
+          if (stream) await stream.abort().catch(() => {})
+          if (cancelled || e.name === 'AbortError') note('Export cancelled')
+          else note(failure?.message || e.message || 'Export failed. Try a different format.', true)
+        } finally {
+          if (encoder && encoder.state !== 'closed') encoder.close()
+          if (wake) wake.release().catch(() => {})
+          try {
+            await seek(position)
+            render()
+          } catch {}
+          setBusy(false)
+          updateTime(position)
+          compareView()
+        }
+      }
+      function playClock(t) {
+        return clock(t) + (video.duration < 10 ? '.' + String(Math.floor(t * 100) % 100).padStart(2, '0') : '')
+      }
+      function updateTime(t = video.currentTime) {
+        $('current').textContent = playClock(t)
+        $('seek').value = t
+        paint($('seek'))
+      }
+      function paint(input) {
+        const percent = (input.value * 100) / (+input.max || 100)
+        input.style.setProperty('--pct', percent + '%')
+        const out = document.querySelector('output[for="' + input.id + '"]')
+        if (out) out.value = input.value
+      }
+      function compareView() {
+        const show = $('compare').getAttribute('aria-pressed') === 'true' && !busy
+        const pos = +$('split').value
+        view.style.setProperty('--pos', pos + '%')
+        $('comparison').hidden = !show
+        $('mask').style.clipPath = 'inset(0 0 0 ' + (show ? pos : 0) + '%)'
+        document.querySelector('.tag').hidden = pos * view.clientWidth < 7600
+        document.querySelector('.tag.right').hidden = (100 - pos) * view.clientWidth < 5000
+      }
+      function layout() {
+        if (view.hidden) {
+          landscape()
+          return
+        }
+        const factor = Math.min(stage.clientWidth / fullWidth, stage.clientHeight / fullHeight)
+        const w = zoom ? stage.clientWidth : fullWidth * factor,
+          h = zoom ? stage.clientHeight : fullHeight * factor
+        view.style.width = w + 'px'
+        view.style.height = h + 'px'
+        const ratio = zoom ? 1 / devicePixelRatio : factor
+        const dx = Math.max(0, (fullWidth * ratio - w) / 2),
+          dy = Math.max(0, (fullHeight * ratio - h) / 2)
+        panX = clamp(panX, -dx, dx)
+        panY = clamp(panY, -dy, dy)
+        document.querySelectorAll('.plane').forEach((el) => {
+          el.style.width = fullWidth * ratio + 'px'
+          el.style.height = fullHeight * ratio + 'px'
+          el.style.transform =
+            'translate(' +
+            (panX + (w - fullWidth * ratio) / 2) +
+            'px,' +
+            (panY + (h - fullHeight * ratio) / 2) +
+            'px)'
+        })
+        compareView()
+      }
+      function previewSize(playing) {
+        const scale =
+          playing && !zoom
+            ? Math.min(
+                1,
+                Math.max(640, stage.clientWidth * devicePixelRatio) / fullWidth,
+                Math.max(480, stage.clientHeight * devicePixelRatio) / fullHeight,
+              )
+            : 1
+        const w = round(fullWidth * scale),
+          h = round(fullHeight * scale)
+        if (frame.width !== w || frame.height !== h) {
+          frame.width = w
+          frame.height = h
+        }
+      }
+      function preview() {
+        if (!busy && !view.hidden && video.readyState >= 2) {
+          try {
+            previewSize(!video.paused)
+            render()
+            updateTime()
+          } catch (e) {
+            video.pause()
+            note(e.message, true)
+          }
+        }
+      }
+      let previousTime = -1
+      function loop() {
+        if (!video.paused && !busy) {
+          if (video.currentTime !== previousTime) {
+            preview()
+            previousTime = video.currentTime
+          }
+          previewID = requestAnimationFrame(loop)
+        }
+      }
+      async function openFile(next) {
+        if (!next || busy) return
+        const id = ++revision
+        planning++
+        video.pause()
+        plan = null
+        file = next
+        tracks = null
+        clearSave()
+        note('Opening video…')
+        $('estimate').textContent = 'Checking video'
+        $('tune').disabled = $('play').disabled = $('seek').disabled = $('start').disabled = true
+        view.hidden = $('tools').hidden = $('open').hidden = true
+        $('art').hidden = $('drop').hidden = false
+        $('filename').textContent = 'Preview'
+        $('spec').textContent = ''
+        if (objectURL) URL.revokeObjectURL(objectURL)
+        video.src = objectURL = URL.createObjectURL(file)
+        try {
+          const [_, metadata] = await Promise.all([mediaEvent('loadeddata'), inspect(file).catch(() => null)])
+          if (id !== revision) return
+          tracks = metadata
+          const w = video.videoWidth,
+            h = video.videoHeight
+          if (!w || !h || !Number.isFinite(video.duration) || !video.duration)
+            throw Error('A video with a finite duration is required.')
+          if (tracks?.vide?.config && window.VideoFrame) {
+            const probe = new VideoFrame(video, { timestamp: 0 })
+            try {
+              const color = probe.colorSpace
+              if (color.matrix && color.matrix !== 'rgb')
+                tracks.vide.config.colorSpace = {
+                  matrix: color.matrix,
+                  primaries: color.primaries,
+                  transfer: color.transfer,
+                  fullRange: color.fullRange,
+                }
+            } finally {
+              probe.close()
+            }
+          }
+          const ratio = 3840 / Math.max(w, h)
+          frame.width = fullWidth = Math.max(2, round((w * ratio) / 2) * 2)
+          frame.height = fullHeight = Math.max(2, round((h * ratio) / 2) * 2)
+          if (!sourceTexture && !context2d) renderer()
+          render()
+          $('resolution').textContent = frame.width + ' × ' + frame.height
+          $('filename').textContent = file.name
+          $('spec').textContent = w + ' × ' + h
+          $('end').textContent = '/ ' + playClock(video.duration)
+          $('seek').max = video.duration
+          $('tune').disabled = $('play').disabled = $('seek').disabled = false
+          $('sound').disabled = tracks?.silent === true || (!!tracks?.vide && !tracks.soun && !tracks.otherSound)
+          $('sound').checked = !$('sound').disabled
+          $('rate').options[0].textContent = tracks?.vide
+            ? 'Source (' + Number(tracks.vide.fps.toFixed(3)) + ')'
+            : tracks?.nominal
+              ? 'Nominal (' + Number(tracks.nominal.toFixed(3)) + ')'
+              : 'Default (30)'
+          $('art').hidden = $('drop').hidden = true
+          view.hidden = $('tools').hidden = $('open').hidden = false
+          zoom = false
+          panX = panY = 0
+          view.classList.remove('zoomed')
+          $('zoom').setAttribute('aria-pressed', 'false')
+          $('split').value = 50
+          updateTime()
+          layout()
+          await choosePlan()
+        } catch (e) {
+          if (id !== revision) return
+          note(e.message, true)
+          $('estimate').textContent = 'Choose another file'
+          landscape()
+        }
+      }
+      function tuneFrame() {
+        if (busy || view.hidden || video.readyState < 2) return
+        video.pause()
+        const ids = ['edge', 'detail', 'noise']
+        const reference = document.createElement('canvas'),
+          low = document.createElement('canvas')
+        const scale = Math.min(1, 384 / Math.max(video.videoWidth, video.videoHeight))
+        const w = (reference.width = round(video.videoWidth * scale)),
+          h = (reference.height = round(video.videoHeight * scale))
+        if (Math.min(w, h) < 20) return note('Choose a larger frame to tune.', true)
+        const shrink = clamp(fullWidth / video.videoWidth, 2, 4)
+        low.width = round(w / shrink)
+        low.height = round(h / shrink)
+        const ref = reference.getContext('2d', { willReadFrequently: true }),
+          small = low.getContext('2d')
+        ref.imageSmoothingQuality = small.imageSmoothingQuality = 'high'
+        ref.drawImage(video, 0, 0, w, h)
+        small.drawImage(reference, 0, 0, low.width, low.height)
+        const original = ref.getImageData(0, 0, w, h).data
+        const err = new Float32Array(w * h)
+        const current = ids.map((id) => +$(id).value)
+        let best = current,
+          min = Infinity
+        try {
+          frame.width = w
+          frame.height = h
+          for (const settings of [
+            current,
+            [0, 0, 0],
+            [0, 45, 0],
+            [15, 75, 0],
+            [30, 60, 0],
+            [45, 35, 0],
+            [65, 60, 0],
+            [80, 25, 0],
+            [85, 85, 0],
+            [15, 15, 35],
+            [40, 35, 55],
+            [50, 20, 80],
+          ]) {
+            render(
+              low,
+              settings.map((v) => v / 100),
+            )
+            ref.drawImage(frame, 0, 0)
+            const pixels = ref.getImageData(0, 0, w, h).data
+            let score = 0
+            for (let i = 0, j = 0; i < w * h; i++, j += 4) {
+              const v = (err[i] =
+                0.213 * (pixels[j] - original[j]) +
+                0.715 * (pixels[j + 1] - original[j + 1]) +
+                0.072 * (pixels[j + 2] - original[j + 2]))
+              if (i > w * 3 && i < w * (h - 3) && i % w > 2 && i % w < w - 3) {
+                const dx = v - err[i - 1],
+                  dy = v - err[i - w]
+                score += Math.sqrt(4 + v * v) + 0.22 * Math.sqrt(4 + dx * dx + dy * dy)
+              }
+            }
+            if (score < min) {
+              best = settings
+              min = score
+            }
+          }
+          ids.forEach((id, i) => {
+            $(id).value = best[i]
+            paint($(id))
+          })
+          clearSave()
+          note('Tuned to the current frame')
+        } catch (e) {
+          note(e.message, true)
+        } finally {
+          previewSize(false)
+          preview()
+        }
+      }
+      $('tune').onclick = tuneFrame
+      $('help').onclick = () => $('info').showModal()
+      $('open').onclick = $('drop').onclick = () => $('file').click()
+      $('file').onchange = (e) => {
+        openFile(e.target.files[0])
+        e.target.value = ''
+      }
+      document.ondragover = (e) => {
+        e.preventDefault()
+        if (!busy) stage.classList.add('over')
+      }
+      document.ondragleave = (e) => {
+        if (!e.relatedTarget) stage.classList.remove('over')
+      }
+      document.ondrop = (e) => {
+        e.preventDefault()
+        stage.classList.remove('over')
+        openFile(e.dataTransfer.files[0])
+      }
+      $('play').onclick = () => (video.paused ? video.play().catch((e) => note(e.message, true)) : video.pause())
+      video.onplay = () => {
+        $('play').innerHTML = icon('pause')
+        $('play').ariaLabel = 'Pause'
+        cancelAnimationFrame(previewID)
+        loop()
+      }
+      video.onpause = () => {
+        $('play').innerHTML = icon('play')
+        $('play').ariaLabel = 'Play'
+        cancelAnimationFrame(previewID)
+        if (!video.seeking) preview()
+      }
+      video.onseeked = preview
+      $('seek').oninput = (e) => {
+        video.pause()
+        video.currentTime = +e.target.value
+        updateTime(+e.target.value)
+      }
+      $('split').oninput = compareView
+      $('compare').onclick = () => {
+        $('compare').setAttribute('aria-pressed', $('comparison').hidden)
+        compareView()
+      }
+      $('zoom').onclick = () => {
+        zoom = !zoom
+        view.classList.toggle('zoomed', zoom)
+        $('zoom').setAttribute('aria-pressed', zoom)
+        panX = panY = 0
+        layout()
+      }
+      view.onpointerdown = (e) => {
+        if (!zoom || e.target === $('split')) return
+        view.setPointerCapture(e.pointerId)
+        drag = [e.clientX - panX, e.clientY - panY]
+      }
+      view.onpointermove = (e) => {
+        if (drag) {
+          panX = e.clientX - drag[0]
+          panY = e.clientY - drag[1]
+          layout()
+        }
+      }
+      view.onlostpointercapture = () => (drag = null)
+      $('snap').onclick = () => {
+        video.pause()
+        preview()
+        frame.toBlob((blob) => {
+          if (!blob) return note('Could not capture this frame.', true)
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(blob)
+          a.download = '4K-' + round(video.currentTime * 1000) + '.png'
+          a.click()
+          setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+        })
+      }
+      for (const id of ['edge', 'detail', 'noise']) {
+        const input = $(id)
+        paint(input)
+        input.oninput = () => {
+          paint(input)
+          clearSave()
+          note('')
+          preview()
+        }
+      }
+      $('reset').onclick = () => {
+        for (const id of ['edge', 'detail', 'noise']) {
+          $(id).value = $(id).defaultValue
+          paint($(id))
+        }
+        clearSave()
+        note('')
+        preview()
+      }
+      for (const id of ['rate', 'quality', 'format', 'sound']) $(id).onchange = choosePlan
+      $('diskrow').hidden = !window.showSaveFilePicker
+      $('start').onclick = convert
+      $('cancel').onclick = () => {
+        cancelled = true
+        $('cancel').disabled = true
+        $('phase').textContent = 'Cancelling'
+      }
+      new ResizeObserver(layout).observe(stage)
+      window.onbeforeunload = (e) => {
+        if (busy) {
+          e.preventDefault()
+          e.returnValue = ''
+        }
+      }
+    </script>
+  </body>
+</html>
