@@ -489,6 +489,69 @@ vec3 directional(vec3 t[16],vec2 f,vec2 axis,vec3 base){
  float a=an/aw,b=bn/bw;
  return mix(av/aw,bv/bw,clamp(-a/max(.0001,b-a),0.,1.));
 }
+float edgeCoverage(float d,float a,float b){
+ float z=d+.5*(a+b);
+ if(z<=0.)return 0.;
+ if(z>=a+b)return 1.;
+ if(b<.0001)return clamp(z/a,0.,1.);
+ if(z<b)return z*z/(2.*a*b);
+ if(z<a)return (z-.5*b)/a;
+ float tail=a+b-z;
+ return 1.-tail*tail/(2.*a*b);
+}
+float inverseCoverage(float q,float a,float b){
+ if(q<b/(2.*a))return sqrt(2.*a*b*q)-.5*(a+b);
+ if(q>1.-b/(2.*a))return .5*(a+b)-sqrt(2.*a*b*(1.-q));
+ return (q-.5)*a;
+}
+vec3 geometricEdge(vec3 t[16],float l[16],vec2 f,vec2 axis,float coherence,float scale,float noise,vec3 result){
+ if(coherence<.8||scale<=1.)return result;
+ int dark=0,light=0;
+ for(int k=1;k<16;k++){
+  if(l[k]<l[dark])dark=k;
+  if(l[k]>l[light])light=k;
+ }
+ float range=l[light]-l[dark];
+ if(range<.22)return result;
+ float angle=.5*atan(axis.y,axis.x);
+ vec2 normal=vec2(cos(angle),sin(angle));
+ float direction=0.;
+ for(int j=1;j<3;j++)for(int i=1;i<3;i++){
+  int k=j*4+i;
+  direction+=dot(vec2(l[k+1]-l[k-1],l[k+4]-l[k-4]),normal);
+ }
+ if(direction<0.)normal=-normal;
+ float a=max(abs(normal.x),abs(normal.y)),b=min(abs(normal.x),abs(normal.y));
+ float center=0.,weight=0.;
+ int lowCount=0,highCount=0;
+ for(int j=0;j<4;j++)for(int i=0;i<4;i++){
+  float q=clamp((l[j*4+i]-l[dark])/range,0.,1.);
+  if(q<.035){lowCount++;continue;}
+  if(q>.965){highCount++;continue;}
+  float w=4.*q*(1.-q);
+  center+=w*(dot(vec2(i-1,j-1)-f,normal)-inverseCoverage(q,a,b));
+  weight+=w;
+ }
+ if(weight<.65||lowCount<3||highCount<3)return result;
+ center/=weight;
+ float error=0.,worst=0.,colorError=0.;
+ for(int j=0;j<4;j++)for(int i=0;i<4;i++){
+  int k=j*4+i;
+  float q=clamp((l[k]-l[dark])/range,0.,1.);
+  float prediction=edgeCoverage(dot(vec2(i-1,j-1)-f,normal)-center,a,b);
+  float e=abs(q-prediction);
+  error+=e;
+  worst=max(worst,e);
+  vec3 chroma=abs(t[k]-mix(t[dark],t[light],q));
+  colorError=max(colorError,max(chroma.r,max(chroma.g,chroma.b)));
+ }
+ float fit=(1.-smoothstep(.008,.04,error/16.))*(1.-smoothstep(.045,.12,worst));
+ fit*=1.-smoothstep(.025,.09,colorError);
+ float confidence=fit*smoothstep(.8,.98,coherence)*smoothstep(.22,.45,range)*smoothstep(1.,2.,scale);
+ if(confidence<.001)return result;
+ vec3 predicted=mix(t[dark],t[light],edgeCoverage(-center*scale,a,b));
+ return mix(result,predicted,.85*confidence*(1.-noise));
+}
 void main(){
  vec2 size=vec2(textureSize(source,0));
  vec2 pos=vec2(gl_FragCoord.x,target.y-gl_FragCoord.y)*size/target-.5;
@@ -579,6 +642,7 @@ void main(){
  float slope=position*(1.-position)*(2.*position-1.)*extent;
  float profile=slope*1.85*clearEdge*enhance*chromaGuard;
  result+=detail+edge*strength*settings.x*.86+profile;
+ if(!historyEnabled)result=geometricEdge(t,l,f,axis,coherence,scale,noise,result);
  float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045;
  color=vec4(clamp(result,lo-limit,hi+limit),1.);
 }`
