@@ -513,7 +513,7 @@ void main(){
  float high=max(max(l[5],l[6]),max(l[9],l[10]));
  float span=high-low;
  vec2 axis=vec2(0);
- float energy=0.;
+ float energy=0.,roughness=0.;
  vec3 blur=vec3(0);
  float bottom=low,top=high;
  float y=lum(base);
@@ -526,14 +526,20 @@ void main(){
   energy+=dot(grad,grad);
   vec2 d=abs(vec2(i-1,j-1)-f);
   float w=(1.-d.x)*(1.-d.y);
-  blur+=(t[k-1]+t[k+1]+t[k-4]+t[k+4])*.25*w;
+  vec3 localMean=(t[k-1]+t[k+1]+t[k-4]+t[k+4])*.25;
+  blur+=localMean*w;
+  roughness+=abs(l[k]-lum(localMean))*w;
  }
  float coherence=length(axis)/(energy+.0001);
  float strength=coherence*smoothstep(.025,.19,span);
  float flatness=1.-smoothstep(.006,.13,abs(y-lum(blur))+.24*sqrt(energy));
- float noise=settings.z*flatness;
  float scale=min(target.x/size.x,target.y/size.y);
  float extent=top-bottom;
+ float evidence=smoothstep(.035,.16,extent);
+ float structure=smoothstep(.3,.85,coherence)*smoothstep(.035,.12,sqrt(energy));
+ float trust=max(evidence,structure);
+ float grain=(1.-trust)*smoothstep(.002,.026,roughness);
+ float noise=settings.z*max(flatness,grain*.9);
  float clearEdge=smoothstep(.35,.95,coherence)*smoothstep(.12,.44,span);
  float colorRange=max(hi.r-lo.r,max(hi.g-lo.g,hi.b-lo.b));
  float chromaGuard=smoothstep(.24,.68,span/max(.001,colorRange));
@@ -566,7 +572,7 @@ void main(){
  vec3 result=mix(base,blur,noise*.74);
  float delta=lum(result)-lum(blur);
  float gain=smoothstep(.003,.028,abs(delta))*(1.-noise);
- float detail=clamp(delta,-.085,.085)*gain*settings.y*.74;
+ float detail=clamp(delta,-.085,.085)*gain*settings.y*.74*(.2+.8*trust);
  float phase=clamp((lum(result)-low)/max(span,.001),0.,1.);
  float edge=phase*(1.-phase)*(2.*phase-1.)*span;
  float position=clamp((lum(result)-bottom)/max(.001,extent),0.,1.);
