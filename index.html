@@ -552,6 +552,57 @@ vec3 geometricEdge(vec3 t[16],float l[16],vec2 f,vec2 axis,float coherence,float
  vec3 predicted=mix(t[dark],t[light],edgeCoverage(-center*scale,a,b));
  return mix(result,predicted,.85*confidence*(1.-noise));
 }
+float periodicSample(float l[16],int i,int j,bool transpose){
+ return l[transpose?i*4+j:j*4+i];
+}
+vec2 periodicDetail(float l[16],vec2 f,vec2 axis,float scale){
+ bool transpose=axis.x<0.;
+ float numerator=0.,denominator=0.,energy=0.,crossEnergy=0.;
+ for(int j=0;j<4;j++){
+  float a=periodicSample(l,1,j,transpose)-periodicSample(l,0,j,transpose);
+  float b=periodicSample(l,2,j,transpose)-periodicSample(l,1,j,transpose);
+  float c=periodicSample(l,3,j,transpose)-periodicSample(l,2,j,transpose);
+  numerator+=b*(a+c)*.5;
+  denominator+=b*b;
+  energy+=a*a+b*b+c*c;
+ }
+ for(int j=0;j<3;j++)for(int i=0;i<4;i++){
+  float d=periodicSample(l,i,j+1,transpose)-periodicSample(l,i,j,transpose);
+  crossEnergy+=d*d;
+ }
+ if(denominator<.0005||crossEnergy>energy*.35)return vec2(0.);
+ float cosine=numerator/denominator;
+ if(cosine<-.5||cosine>.86)return vec2(0.);
+ float error=0.;
+ for(int j=0;j<4;j++){
+  float a=periodicSample(l,1,j,transpose)-periodicSample(l,0,j,transpose);
+  float b=periodicSample(l,2,j,transpose)-periodicSample(l,1,j,transpose);
+  float c=periodicSample(l,3,j,transpose)-periodicSample(l,2,j,transpose);
+  float d=a+c-2.*cosine*b;
+  error+=d*d;
+ }
+ float confidence=(1.-smoothstep(.001,.025,error/(energy+.00001)))*
+  (1.-smoothstep(.12,.35,crossEnergy/(energy+.00001)))*smoothstep(.001,.008,denominator);
+ if(confidence<.001)return vec2(0.);
+ float omega=acos(cosine),halfAngle=.5*omega;
+ float sinHalf=sin(halfAngle),cosHalf=cos(halfAngle);
+ float cosDenominator=2.*(cosHalf-cos(1.5*omega));
+ float sinDenominator=2.*sinHalf;
+ float ratio=scale*sin(omega/(2.*scale))/sinHalf;
+ float x=transpose?f.y:f.x,y=transpose?f.x:f.y;
+ float cx=cos(omega*(x-.5)),sx=sin(omega*(x-.5));
+ vec4 weights=cubic(y);
+ float predicted=0.;
+ for(int j=0;j<4;j++){
+  float a=periodicSample(l,0,j,transpose),b=periodicSample(l,1,j,transpose);
+  float c=periodicSample(l,2,j,transpose),d=periodicSample(l,3,j,transpose);
+  float amplitude=(b+c-a-d)/cosDenominator;
+  float quadrature=(c-b)/sinDenominator;
+  float mean=.5*(b+c)-amplitude*cosHalf;
+  predicted+=weights[j]*(mean+ratio*(amplitude*cx+quadrature*sx));
+ }
+ return vec2(predicted,confidence);
+}
 void main(){
  vec2 size=vec2(textureSize(source,0));
  vec2 pos=vec2(gl_FragCoord.x,target.y-gl_FragCoord.y)*size/target-.5;
@@ -642,6 +693,11 @@ void main(){
  float slope=position*(1.-position)*(2.*position-1.)*extent;
  float profile=slope*1.85*clearEdge*enhance*chromaGuard;
  result+=detail+edge*strength*settings.x*.86+profile;
+ if(!historyEnabled&&extent<.22&&scale>1.05&&settings.y>.001&&settings.z<.999){
+  vec2 periodic=periodicDetail(l,f,axis,scale);
+  float weight=periodic.y*settings.y*(1.-settings.z)*smoothstep(1.,2.,scale)*chromaGuard;
+  result+=clamp(periodic.x-lum(result),-.12,.12)*weight;
+ }
  if(!historyEnabled)result=geometricEdge(t,l,f,axis,coherence,scale,noise,result);
  float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045;
  color=vec4(clamp(result,lo-limit,hi+limit),1.);
