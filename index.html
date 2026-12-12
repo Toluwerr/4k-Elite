@@ -2028,7 +2028,8 @@ void main(){
           ...p,
           native: !!tracks.vide,
           fps: p.sourceRate,
-          count: tracks.vide?.samples.length ?? Math.max(1, Math.ceil(((p.duration - .5) * p.sourceRate) / 1e6)),
+          schedule: tracks.vide ? presentationSchedule(tracks.vide, p.duration) : null,
+          count: tracks.vide ? presentationSchedule(tracks.vide, p.duration).times.length : constantFrameCount(p.duration, p.sourceRate),
         }
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d', { alpha: false })
@@ -2443,15 +2444,20 @@ void main(){
         }
         const edit = child(track, 'edts', 'elst')
         let skip = 0,
-          delay = 0
+          delay = 0,
+          presentationDuration = null
         if (edit && read(edit, 4)) {
           const large = edit[0] === 1
           if (read(edit, 4) > 2) return
+          presentationDuration = 0
           for (let i = 0; i < read(edit, 4); i++) {
             const p = 8 + i * (large ? 20 : 12)
             const start = large ? read64(edit, p + 8) : signed(edit, p + 4)
+            const segmentDuration = (large ? read64 : read)(edit, p) / movieScale
+            if (!Number.isFinite(segmentDuration) || segmentDuration < 0) return
+            presentationDuration += segmentDuration
             if (start === -1 || start > Number.MAX_SAFE_INTEGER)
-              delay += (large ? read64 : read)(edit, p) / movieScale
+              delay += segmentDuration
             else if (i === read(edit, 4) - 1) skip = start
             else return
           }
@@ -2484,6 +2490,7 @@ void main(){
           codec,
           skip,
           delay,
+          presentationDuration,
           config,
           rotated,
           fps: (count * scale) / duration,
@@ -3091,7 +3098,7 @@ void main(){
               decoder.decode(
                 new EncodedVideoChunk({
                   type: s.key ? 'key' : 'delta',
-                  timestamp: round(((s.time - t.skip) / t.scale + t.delay) * 1e6),
+                  timestamp: sampleTime(s, t),
                   duration: round((s.delta / t.scale) * 1e6),
                   data,
                 }),
@@ -3119,36 +3126,59 @@ void main(){
           queue.forEach((f) => f.close())
         }
       }
+      function sampleTime(sample, track) {
+        return round(((sample.time - track.skip) / track.scale + track.delay) * 1e6)
+      }
+
+      function presentationSchedule(track, duration) {
+        const times = track.samples.map(sample => sampleTime(sample, track)).sort((a, b) => a - b)
+        if (!times.length || times.some(time => !Number.isSafeInteger(time))) throw Error('Invalid source video timeline.')
+        const visible = [0]
+        let nativeDecode = times[0] === 0
+        for (let i = 0; i < times.length; i++) {
+          const time = times[i]
+          if (i && time === times[i - 1]) nativeDecode = false
+          if (time > 0 && time < duration && time !== visible.at(-1)) visible.push(time)
+        }
+        return { times: visible, nativeDecode }
+      }
+
+      function constantFrameCount(duration, fps) {
+        if (!Number.isSafeInteger(duration) || duration <= 0 || !Number.isFinite(fps) || fps <= 0)
+          throw Error('Invalid export duration or frame rate.')
+        let count = Math.max(1, Math.ceil(((duration - .5) * fps) / 1e6))
+        const timestamp = i => round(i * 1e6 / fps)
+        while (count > 1 && timestamp(count - 1) >= duration) count--
+        while (timestamp(count) < duration) count++
+        return count
+      }
+
       async function* pictures(p) {
         const t = tracks?.vide
-        if (
-          p.native &&
-          t?.config &&
-          window.VideoDecoder &&
-          (await VideoDecoder.isConfigSupported(t.config)).supported
-        ) {
-          let last = -1
-          for await (const f of decodeTrack(t)) {
-            const time = last < 0 ? 0 : f.timestamp
-            if (time > last && time < p.duration) {
-              last = time
-              yield { src: f, time }
-            }
-          }
-          return
-        }
         if (p.native) {
-          const times = t.samples
-            .map((s) => round(((s.time - t.skip) / t.scale + t.delay) * 1e6))
-            .sort((a, b) => a - b)
-          let last = -1
+          const schedule = p.schedule || presentationSchedule(t, p.duration)
+          const times = schedule.times
+          let supported = false
+          if (schedule.nativeDecode && t?.config && window.VideoDecoder) {
+            try { supported = (await VideoDecoder.isConfigSupported(t.config)).supported }
+            catch {}
+          }
+          if (supported) {
+            let index = 0
+            for await (const f of decodeTrack(t)) {
+              if (f.timestamp >= p.duration) continue
+              if (index >= times.length || f.timestamp !== times[index])
+                throw Error('Decoded frames did not match the source presentation timeline.')
+              yield { src: f, time: times[index++] }
+            }
+            if (index !== times.length) throw Error('Decoder did not produce every scheduled frame.')
+            return
+          }
           for (let i = 0; i < times.length; i++) {
-            const time = i === 0 ? 0 : times[i]
-            if (time <= last || time >= p.duration) continue
-            const next = Math.min(times[i + 1] ?? p.duration, p.duration)
-            await seek((time + Math.max(0, next - time) * 0.25) / 1e6)
+            check()
+            const time = times[i], next = times[i + 1] ?? p.duration
+            await seek((time + (next - time) * .25) / 1e6)
             yield { src: video, time }
-            last = time
           }
         } else {
           for (let i = 0; i < p.count; i++) {
@@ -3158,6 +3188,7 @@ void main(){
           }
         }
       }
+
       async function choosePlan() {
         if (!file || busy || view.hidden) return
         const id = ++planning
@@ -3177,12 +3208,12 @@ void main(){
           const smooth = canSmooth && $('smooth').checked
           const duration = round(
             (native
-              ? Math.min(video.duration, tracks.vide.duration / tracks.vide.scale + tracks.vide.delay)
+              ? Math.min(video.duration, tracks.vide.presentationDuration ?? ((tracks.vide.duration - tracks.vide.skip) / tracks.vide.scale + tracks.vide.delay))
               : video.duration) * 1e6,
           )
-          const count = native
-            ? tracks.vide.samples.length
-            : Math.max(1, Math.ceil(((duration - .5) * fps) / 1e6))
+          if (duration <= 0 || !Number.isSafeInteger(duration)) throw Error('Invalid source duration.')
+          const schedule = native ? presentationSchedule(tracks.vide, duration) : null
+          const count = native ? schedule.times.length : constantFrameCount(duration, fps)
           const sound = $('sound').checked && !$('sound').disabled
           const copy = tracks?.soun?.codec === 'mp4a' && child(tracks.soun.desc.subarray(44), 'esds')
           const bitrate = videoBitrate(+$('quality').value, fullWidth, fullHeight, fps)
@@ -3203,7 +3234,7 @@ void main(){
                 if (format === 'mp4') config.avc = { format: 'avc' }
                 try {
                   if (!(await VideoEncoder.isConfigSupported(config)).supported) continue
-                  chosen = { format, config, duration, count, fps, native, sound, smooth, sourceRate }
+                  chosen = { format, config, duration, count, fps, native, sound, smooth, sourceRate, schedule }
                   break
                 } catch {}
               }
@@ -3343,7 +3374,7 @@ void main(){
             }
           }
           if (!index) throw Error('No frames were decoded.')
-          if (!p.native && index !== p.count) throw Error('The source did not produce the expected frame count.')
+          if (index !== p.count) throw Error('The source did not produce the expected frame count.')
           $('phase').textContent = 'Finalizing file'
           await encoder.flush()
           await drain()
