@@ -826,6 +826,11 @@
               <i data-icon="down"></i>
             </span>
           </label>
+          <label class="line" id="smoothRow" hidden>
+            Frame interpolation
+            <input type="checkbox" id="smooth" class="switch" aria-describedby="smoothHelp" />
+          </label>
+          <small id="smoothHelp" hidden>Estimates motion between frames during export.</small>
           <label class="line">
             Quality
             <span class="select">
@@ -865,6 +870,13 @@
               <output for="noise"></output>
             </span>
             <input id="noise" type="range" value="0" />
+          </label>
+          <label class="tune">
+            <span class="row">
+              Compression cleanup
+              <output for="compression"></output>
+            </span>
+            <input id="compression" type="range" value="0" />
           </label>
           <hr />
           <label class="line">
@@ -930,6 +942,12 @@
         Pause on a representative frame and choose Auto tune. It shrinks the frame, tries different reconstructions
         and keeps the closest match in brightness and edge detail. The selected settings stay fixed for the whole
         export.
+      </p>
+      <p>
+        Raise Compression cleanup for visible blocks or stepped gradients. Leave it at zero for clean footage.
+        Motion cleanup reduces flicker. For smoother movement, choose a frame rate above the detected source rate
+        and enable Frame interpolation. Both motion options run during export only. Fast movement can distort small
+        details, so use the source rate if you see artifacts.
       </p>
       <p>
         Use a current desktop browser with WebCodecs. Input support depends on your browser. Standard MP4 tracks
@@ -1157,18 +1175,50 @@ void main(){
         return y
       }
 
-      function reconstruct(data, current, previous, width, height) {
-        const old = previous.y
+      function motionField(current, old, width, height, wide = false) {
+        const reach = Math.min(wide ? 24 : 7, Math.floor((Math.min(width, height) - 1) / 2))
+        const columns = Math.ceil(width / 48)
+        const guides = wide ? new Array(columns * Math.ceil(height / 48)) : null
+        function localGuide(x, y) {
+          const column = Math.floor(x / 48),
+            row = Math.floor(y / 48)
+          const index = row * columns + column
+          if (guides[index]) return guides[index]
+          const cx = Math.min(width - 13, column * 48 + 24)
+          const cy = Math.min(height - 13, row * 48 + 24)
+          let best = 280,
+            dx = 0,
+            dy = 0
+          for (let v = Math.max(-16, 12 - cy); v <= Math.min(16, height - 13 - cy); v++) {
+            for (let u = Math.max(-16, 12 - cx); u <= Math.min(16, width - 13 - cx); u++) {
+              const shift = v * width + u
+              let cost = Math.abs(u) + Math.abs(v)
+              for (let k = -12; k <= 12 && cost < best; k += 8) {
+                const center = (cy + k) * width + cx
+                for (let i = center - 12; i <= center + 12; i += 8)
+                  cost += Math.min(40, Math.abs(current[i] - old[i + shift]))
+              }
+              if (cost < best) {
+                best = cost
+                dx = u
+                dy = v
+              }
+            }
+          }
+          return (guides[index] = [dx, dy])
+        }
         const tiles = Math.floor(width / 8) * Math.floor(height / 8)
         const vectors = new Int32Array(tiles)
         const weights = new Float32Array(tiles)
-        let panX = 0, panY = 0, minimum = Infinity
+        let panX = 0,
+          panY = 0,
+          minimum = Infinity
         const stride = Math.max(9, Math.floor(Math.min(width, height) / 22))
-        for (let v = -7; v <= 7; v++) {
-          for (let u = -7; u <= 7; u++) {
+        for (let v = -reach; v <= reach; v++) {
+          for (let u = -reach; u <= reach; u++) {
             let cost = Math.abs(v) + Math.abs(u)
-            for (let y = 7; y < height - 7 && cost < minimum; y += stride) {
-              for (let x = 7; x < width - 7; x += stride) {
+            for (let y = reach; y < height - reach && cost < minimum; y += stride) {
+              for (let x = reach; x < width - reach; x += stride) {
                 const i = y * width + x
                 cost += Math.min(48, Math.abs(current[i] - old[i + v * width + u]))
               }
@@ -1180,11 +1230,14 @@ void main(){
             }
           }
         }
-        let accepted = 0, tile = 0
+        let accepted = 0,
+          tile = 0
         for (let y = 0; y + 8 <= height; y += 8) {
           for (let x = 0; x + 8 <= width; x += 8, tile++) {
             const start = y * width + x
-            let best = 320, dx = 0, dy = 0
+            let best = 320,
+              dx = 0,
+              dy = 0
             function test(u, v) {
               if (x + u < 0 || y + v < 0 || x + u + 8 > width || y + v + 8 > height) return
               const offset = v * width + u
@@ -1200,15 +1253,19 @@ void main(){
             }
             test(0, 0)
             if (panX || panY) test(panX, panY)
+            if (wide && best > 80 && width >= 48 && height >= 48) {
+              const guide = localGuide(x, y)
+              test(guide[0], guide[1])
+            }
             if (best > 58) {
               for (const step of [4, 2, 1]) {
-                const a = dx, b = dy
+                const a = dx,
+                  b = dy
                 for (let v = -step; v <= step; v += step)
-                  for (let u = -step; u <= step; u += step)
-                    if (u || v) test(a + u, b + v)
+                  for (let u = -step; u <= step; u += step) if (u || v) test(a + u, b + v)
               }
             }
-            if (minimum <= 14 && (dx !== panX || dy !== panY)) continue
+            if (minimum <= reach * 2 && (dx !== panX || dy !== panY)) continue
             const shift = dy * width + dx
             let error = 0
             for (let row = 0; row < 8; row++) {
@@ -1222,7 +1279,15 @@ void main(){
           }
         }
         if (!tiles || accepted < tiles * 0.24) return false
-        tile = 0
+        return { vectors, weights, panX, panY, exact: minimum <= reach * 2 && width > 64 && height > 64 }
+      }
+
+      function reconstruct(data, current, previous, width, height) {
+        const old = previous.y
+        const field = motionField(current, old, width, height)
+        if (!field) return false
+        const { vectors, weights } = field
+        let tile = 0
         const ref = previous.data
         for (let y = 0; y + 8 <= height; y += 8) {
           for (let x = 0; x + 8 <= width; x += 8, tile++) {
@@ -1231,8 +1296,11 @@ void main(){
               const first = (y + row) * width + x
               for (let i = first; i < first + 8; i++) {
                 const j = i + vectors[tile]
-                const p = i * 4, q = j * 4
-                const r = ref[q] - data[p], g = ref[q + 1] - data[p + 1], b = ref[q + 2] - data[p + 2]
+                const p = i * 4,
+                  q = j * 4
+                const r = ref[q] - data[p],
+                  g = ref[q + 1] - data[p + 1],
+                  b = ref[q + 2] - data[p + 2]
                 const distance = Math.max(Math.abs(r), Math.abs(g), Math.abs(b))
                 if (distance >= 32) continue
                 const contrast = Math.abs(current[i] - old[j])
@@ -1248,28 +1316,320 @@ void main(){
         return true
       }
 
-      function temporalFilter() {
-        const canvas = document.createElement('canvas')
-        const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false })
-        let previous
-        return (src, time) => {
-          const w = src.videoWidth || src.displayWidth, h = src.videoHeight || src.displayHeight
-          if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w
-            canvas.height = h
-            previous = null
+      function softenBlocks(data, span, lines, step, pitch, amount) {
+        for (let line = 0; line < lines; line++) {
+          const offset = line * pitch
+          for (let x = 4; x + 2 < span; x += 4) {
+            const q = offset + x * step,
+              p = q - step
+            const limit = x % 8 === 0 ? 28 : 16
+            let peak = 0,
+              variation = 0
+            for (let c = 0; c < 3; c++) {
+              peak = Math.max(peak, Math.abs(data[p + c] - data[q + c]))
+              variation = Math.max(
+                variation,
+                Math.abs(data[p + c] - data[p - step + c]),
+                Math.abs(data[q + c] - data[q + step + c]),
+              )
+            }
+            if (peak >= limit || peak < 2 || variation * 1.4 >= peak) continue
+            const gain =
+              amount * (x % 8 === 0 ? 0.39 : 0.23) * Math.min(1, (limit - peak) / 10) * (1 - variation / peak)
+            for (let c = 0; c < 3; c++) {
+              const a = p + c,
+                b = q + c
+              const jump = data[b] - data[a]
+              const slope = (data[a] - data[a - step] + data[b + step] - data[b]) * 0.5
+              const change = gain * Math.sign(jump) * Math.max(0, Math.abs(jump) - Math.abs(slope))
+              data[a] += change
+              data[b] -= change
+              data[a - step] += change * 0.45
+              data[b + step] -= change * 0.45
+            }
           }
-          ctx.drawImage(src, 0, 0, w, h)
-          const image = ctx.getImageData(0, 0, w, h)
-          const next = { time, data: image.data.slice(), y: luminance(image.data) }
-          if (previous && time > previous.time && time - previous.time <= 125000 &&
-              reconstruct(image.data, next.y, previous, w, h)) ctx.putImageData(image, 0, 0)
-          previous = next
-          return canvas
         }
       }
 
+      function restoreCompression(image, amount, scratch) {
+        const { data, width, height } = image
+        softenBlocks(data, width, height, 4, width * 4, amount)
+        softenBlocks(data, height, width, width * 4, 4, amount)
+        scratch.set(data)
+        const stride = width * 4
+        for (let y = 5; y < height - 5; y++) {
+          for (let x = 5; x < width - 5; x++) {
+            const i = y * stride + x * 4
+            if (
+              Math.abs(scratch[i + 1] - scratch[i - 3]) > 5 ||
+              Math.abs(scratch[i + 1] - scratch[i - stride + 1]) > 5
+            )
+              continue
+            let maximum = 0,
+              dr = 0,
+              dg = 0,
+              db = 0
+            for (let c = 0; c < 3; c++) {
+              const k = i + c,
+                center = scratch[k]
+              const a = scratch[k - 20] - center,
+                b = scratch[k + 20] - center
+              const d = scratch[k - 5 * stride] - center,
+                e = scratch[k + 5 * stride] - center
+              maximum = Math.max(maximum, Math.abs(a), Math.abs(b), Math.abs(d), Math.abs(e))
+              if (maximum > 13) break
+              const delta =
+                (a +
+                  b +
+                  d +
+                  e +
+                  scratch[k - 8] +
+                  scratch[k + 8] +
+                  scratch[k - stride * 2] +
+                  scratch[k + stride * 2] -
+                  center * 4) /
+                8
+              if (c === 0) dr = delta
+              else if (c === 1) dg = delta
+              else db = delta
+            }
+            if (maximum > 13 || !maximum) continue
+            const gain = amount * Math.min(1, (14 - maximum) / 5)
+            data[i] += clamp(dr, -3, 3) * gain
+            data[i + 1] += clamp(dg, -3, 3) * gain
+            data[i + 2] += clamp(db, -3, 3) * gain
+          }
+        }
+      }
+
+      function sourceProcessor(amount, temporal = false) {
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false })
+        let previous, scratch
+        return (src, time) => {
+          const width = src.videoWidth || src.displayWidth || src.width
+          const height = src.videoHeight || src.displayHeight || src.height
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width
+            canvas.height = height
+            previous = null
+            scratch = null
+          }
+          ctx.drawImage(src, 0, 0, width, height)
+          const image = ctx.getImageData(0, 0, width, height)
+          const data = image.data
+          if (amount) {
+            scratch ??= new Uint8ClampedArray(data.length)
+            restoreCompression(image, amount, scratch)
+          }
+          if (temporal) {
+            const next = { time, data: data.slice(), y: luminance(data) }
+            if (previous && time > previous.time && time - previous.time <= 125000)
+              reconstruct(data, next.y, previous, width, height)
+            previous = next
+          }
+          if (amount || temporal) ctx.putImageData(image, 0, 0)
+          return { canvas, image, time }
+        }
+      }
+
+      function pairMotion(left, right) {
+        const { width, height } = left.image
+        if (width !== right.image.width || height !== right.image.height || right.time - left.time > 125000)
+          return null
+        const a = left.image.data,
+          b = right.image.data
+        const ay = (left.y ??= luminance(a))
+        const by = (right.y ??= luminance(b))
+        const forward = motionField(ay, by, width, height, true)
+        if (!forward) return null
+        const backward = motionField(by, ay, width, height, true)
+        if (!backward) return null
+        const columns = Math.floor(width / 8),
+          rows = Math.floor(height / 8)
+        const dx = new Int16Array(columns * rows),
+          dy = new Int16Array(columns * rows)
+        const usable = new Uint8Array(columns * rows)
+        let matched = 0,
+          changed = 0,
+          moving = 0
+        for (let i = 0; i < dx.length; i++) {
+          if (
+            forward.exact &&
+            backward.exact &&
+            forward.panX === -backward.panX &&
+            forward.panY === -backward.panY &&
+            (forward.panX || forward.panY)
+          ) {
+            dx[i] = forward.panX
+            dy[i] = forward.panY
+            usable[i] = 1
+            matched++
+            moving++
+            continue
+          }
+          if (!forward.weights[i]) continue
+          const v = round(forward.vectors[i] / width)
+          const u = forward.vectors[i] - v * width
+          const x = (i % columns) * 8 + 4,
+            y = Math.floor(i / columns) * 8 + 4
+          const j = Math.floor((y + v) / 8) * columns + Math.floor((x + u) / 8)
+          if (x + u >= columns * 8 || y + v >= rows * 8) continue
+          const reverseY = round(backward.vectors[j] / width)
+          const reverseX = backward.vectors[j] - reverseY * width
+          if (!backward.weights[j] || Math.abs(u + reverseX) + Math.abs(v + reverseY) > 2) continue
+          const p = (y * width + x) * 4,
+            q = p + forward.vectors[i] * 4
+          const error = Math.abs(a[p] - b[q]) + Math.abs(a[p + 1] - b[q + 1]) + Math.abs(a[p + 2] - b[q + 2])
+          if (error > 90) changed++
+          dx[i] = u
+          dy[i] = v
+          usable[i] = 1
+          matched++
+          if (u || v) moving++
+        }
+        if (matched < dx.length * 0.32 || changed > matched * 0.35 || !moving) return null
+        return { dx, dy, usable, columns, rows }
+      }
+
+      function intermediate(left, right, motion, t, output) {
+        const { width, height, data } = output
+        const a = left.image.data,
+          b = right.image.data
+        const { dx, dy, usable, columns, rows } = motion
+        const nearest = t < 0.5 ? a : b
+        const priority = new Float32Array(dx.length)
+        const projected = new Int32Array(dx.length).fill(-1)
+        for (let i = 0; i < dx.length; i++) {
+          if (!usable[i]) continue
+          const x = (i % columns) + (t * dx[i]) / 8,
+            y = Math.floor(i / columns) + (t * dy[i]) / 8
+          const u = Math.floor(x),
+            v = Math.floor(y)
+          for (let row = v; row <= v + 1; row++) {
+            if (row < 0 || row >= rows) continue
+            for (let col = u; col <= u + 1; col++) {
+              if (col < 0 || col >= columns) continue
+              const j = row * columns + col
+              const score = (1 - Math.abs(x - col)) * (1 - Math.abs(y - row)) * (dx[i] || dy[i] ? 1 : 0.45)
+              if (score > priority[j] && score > 0.1) {
+                priority[j] = score
+                projected[j] = i
+              }
+            }
+          }
+        }
+        const stride = width * 4
+        data.set(nearest)
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0; col < columns; col++) {
+            const tile = projected[row * columns + col]
+            if (tile < 0) continue
+            const u = dx[tile],
+              v = dy[tile]
+            if (!u && !v) continue
+            const ox = Math.floor(-t * u),
+              oy = Math.floor(-t * v)
+            const fx = -t * u - ox,
+              fy = -t * v - oy
+            const wa = (1 - fx) * (1 - fy),
+              wb = fx * (1 - fy),
+              wc = (1 - fx) * fy,
+              wd = fx * fy
+            const x0 = Math.max(col * 8, -ox, -ox - u)
+            const y0 = Math.max(row * 8, -oy, -oy - v)
+            const x1 = Math.min(col * 8 + 8, width - 1 - ox - Math.max(0, u))
+            const y1 = Math.min(row * 8 + 8, height - 1 - oy - Math.max(0, v))
+            for (let y = y0; y < y1; y++) {
+              for (let x = x0; x < x1; x++) {
+                const dst = (y * width + x) * 4
+                const p = dst + oy * stride + ox * 4,
+                  q = p + v * stride + u * 4
+                if (Math.abs(a[p] - b[q]) + Math.abs(a[p + 1] - b[q + 1]) + Math.abs(a[p + 2] - b[q + 2]) > 96)
+                  continue
+                for (let c = 0; c < 3; c++) {
+                  const i = p + c,
+                    j = q + c
+                  const first = wa * a[i] + wb * a[i + 4] + wc * a[i + stride] + wd * a[i + stride + 4]
+                  const last = wa * b[j] + wb * b[j + 4] + wc * b[j + stride] + wd * b[j + stride + 4]
+                  data[dst + c] = first + (last - first) * t
+                }
+              }
+            }
+          }
+        }
+      }
+
+      async function* exportFrames(p) {
+        const amount = $('compression').value / 100,
+          temporal = $('motion').checked
+        if (!p.smooth && !amount && !temporal) {
+          yield* pictures(p)
+          return
+        }
+        const process = sourceProcessor(amount, temporal)
+        if (!p.smooth) {
+          for await (const { src, time } of pictures(p)) {
+            check()
+            yield { src: process(src, time).canvas, time }
+          }
+          return
+        }
+        const source = {
+          ...p,
+          native: !!tracks.vide,
+          fps: p.sourceRate,
+          count: tracks.vide?.samples.length ?? Math.max(1, round((p.duration * p.sourceRate) / 1e6)),
+        }
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d', { alpha: false })
+        let left,
+          image,
+          index = 0
+        const timestamp = () => round((index * 1e6) / p.fps)
+        for await (const { src, time } of pictures(source)) {
+          check()
+          const right = process(src, time)
+          if (left) {
+            const { width, height } = left.image
+            if (!image || canvas.width !== width || canvas.height !== height) {
+              canvas.width = width
+              canvas.height = height
+              image = ctx.createImageData(width, height)
+            }
+            let field
+            while (index < p.count && timestamp() < right.time) {
+              check()
+              const time = timestamp()
+              const t = (time - left.time) / (right.time - left.time)
+              if (t > 0.001 && field === undefined) field = pairMotion(left, right)
+              if (field) {
+                intermediate(left, right, field, t, image)
+                ctx.putImageData(image, 0, 0)
+              } else ctx.putImageData(left.image, 0, 0)
+              yield { src: canvas, time }
+              index++
+            }
+          }
+          left = right
+        }
+        while (left && index < p.count) {
+          check()
+          yield { src: left.canvas, time: timestamp() }
+          index++
+        }
+      }
+
+      let restorePreview, previewStrength
       function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100)) {
+        const strength = $('compression').value / 100
+        if (src === video && strength) {
+          if (strength !== previewStrength) {
+            restorePreview = sourceProcessor(strength)
+            previewStrength = strength
+          }
+          src = restorePreview(src, 0).canvas
+        }
         if (src === video && tracks?.vide?.rotated && gl) {
           if (!rotator) rotator = document.createElement('canvas')
           if (rotator.width !== video.videoWidth || rotator.height !== video.videoHeight) {
@@ -2068,6 +2428,11 @@ void main(){
             throw Error('4K export needs WebCodecs. Open this file in a current desktop browser.')
           const fps = rate(),
             native = !+$('rate').value && !!tracks?.vide
+          const sourceRate = tracks?.vide?.fps || tracks?.nominal || 0
+          const canSmooth = sourceRate > 0 && fps > sourceRate + 0.1 && !!+$('rate').value
+          $('smoothRow').hidden = $('smoothHelp').hidden = !canSmooth
+          if (!canSmooth) $('smooth').checked = false
+          const smooth = canSmooth && $('smooth').checked
           const duration = round(
             (native
               ? Math.min(video.duration, tracks.vide.duration / tracks.vide.scale + tracks.vide.delay)
@@ -2077,7 +2442,7 @@ void main(){
             ? tracks.vide.samples.length
             : Math.max(
                 1,
-                tracks?.nominal && !+$('rate').value
+                smooth || (tracks?.nominal && !+$('rate').value)
                   ? round((duration * fps) / 1e6)
                   : Math.ceil((duration * fps) / 1e6 - 0.0001),
               )
@@ -2096,7 +2461,7 @@ void main(){
               const config = { ...base, codec }
               if (format === 'mp4') config.avc = { format: 'avc' }
               if ((await VideoEncoder.isConfigSupported(config)).supported) {
-                chosen = { format, config, duration, count, fps, native, sound }
+                chosen = { format, config, duration, count, fps, native, sound, smooth, sourceRate }
                 break
               }
             }
@@ -2176,10 +2541,9 @@ void main(){
           let index = 0,
             lastKey = -Infinity,
             lastUI = 0
-          const filterFrame = $('motion').checked ? temporalFilter() : null
           const started = performance.now()
           $('phase').textContent = '4K at ' + Number(p.fps.toFixed(3)) + ' fps'
-          for await (const { src, time } of pictures(p)) {
+          for await (const { src, time } of exportFrames(p)) {
             check()
             while (encoder.encodeQueueSize >= 3) {
               await sleep(5)
@@ -2187,7 +2551,7 @@ void main(){
               await drain()
             }
             await drain()
-            render(filterFrame ? filterFrame(src, time) : src)
+            render(src)
             const f = new VideoFrame(frame, {
               timestamp: time,
               duration: Math.min(round(1e6 / p.fps), p.duration - time),
@@ -2393,6 +2757,7 @@ void main(){
           $('tune').disabled = $('play').disabled = $('seek').disabled = false
           $('sound').disabled = tracks?.silent === true || (!!tracks?.vide && !tracks.soun && !tracks.otherSound)
           $('sound').checked = !$('sound').disabled
+          $('smooth').checked = false
           $('rate').options[0].textContent = tracks?.vide
             ? 'Source (' + Number(tracks.vide.fps.toFixed(3)) + ')'
             : tracks?.nominal
@@ -2431,7 +2796,8 @@ void main(){
         const ref = reference.getContext('2d', { willReadFrequently: true }),
           small = low.getContext('2d')
         ref.imageSmoothingQuality = small.imageSmoothingQuality = 'high'
-        ref.drawImage(video, 0, 0, w, h)
+        const amount = $('compression').value / 100
+        ref.drawImage(amount ? sourceProcessor(amount)(video, 0).canvas : video, 0, 0, w, h)
         small.drawImage(reference, 0, 0, low.width, low.height)
         const original = ref.getImageData(0, 0, w, h).data
         const err = new Float32Array(w * h)
@@ -2566,7 +2932,7 @@ void main(){
           setTimeout(() => URL.revokeObjectURL(a.href), 30000)
         })
       }
-      for (const id of ['edge', 'detail', 'noise']) {
+      for (const id of ['edge', 'detail', 'noise', 'compression']) {
         const input = $(id)
         paint(input)
         input.oninput = () => {
@@ -2577,7 +2943,7 @@ void main(){
         }
       }
       $('reset').onclick = () => {
-        for (const id of ['edge', 'detail', 'noise']) {
+        for (const id of ['edge', 'detail', 'noise', 'compression']) {
           $(id).value = $(id).defaultValue
           paint($(id))
         }
@@ -2585,8 +2951,11 @@ void main(){
         note('')
         preview()
       }
-      $('motion').onchange = () => { clearSave(); note('') }
-      for (const id of ['rate', 'quality', 'format', 'sound']) $(id).onchange = choosePlan
+      $('motion').onchange = () => {
+        clearSave()
+        note('')
+      }
+      for (const id of ['rate', 'quality', 'format', 'sound', 'smooth']) $(id).onchange = choosePlan
       $('diskrow').hidden = !window.showSaveFilePicker
       $('start').onclick = convert
       $('cancel').onclick = () => {
