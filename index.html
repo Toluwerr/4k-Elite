@@ -461,6 +461,31 @@ vec4 cubic(float x){
  float y=1.-x;
  return vec4(-.5*x*y*y,1.-2.5*x*x+1.5*x*x*x,1.-2.5*y*y+1.5*y*y*y,-.5*y*x*x);
 }
+vec3 directional(vec3 t[16],vec2 f,vec2 axis,vec3 base){
+ float angle=.5*atan(axis.y,axis.x);
+ vec2 normal=vec2(cos(angle),sin(angle));
+ vec2 tangent=vec2(-normal.y,normal.x);
+ vec3 av=vec3(0),bv=vec3(0);
+ float aw=0.,bw=0.,an=0.,bn=0.;
+ for(int j=0;j<4;j++)for(int i=0;i<4;i++){
+  vec2 d=vec2(i-1,j-1)-f;
+  float n=dot(d,normal);
+  float k=max(0.,1.-abs(dot(d,tangent))/1.6);
+  float z=.065+abs(n);
+  k=k*k/(z*z*z*z);
+  float side=smoothstep(-.035,.035,n);
+  float a=k*(1.-side),b=k*side;
+  av+=t[j*4+i]*a;
+  bv+=t[j*4+i]*b;
+  aw+=a;
+  bw+=b;
+  an+=a*n;
+  bn+=b*n;
+ }
+ if(min(aw,bw)<.00001)return base;
+ float a=an/aw,b=bn/bw;
+ return mix(av/aw,bv/bw,clamp(-a/max(.0001,b-a),0.,1.));
+}
 void main(){
  vec2 size=vec2(textureSize(source,0));
  vec2 pos=vec2(gl_FragCoord.x,target.y-gl_FragCoord.y)*size/target-.5;
@@ -511,6 +536,14 @@ void main(){
  float chromaGuard=smoothstep(.24,.68,span/max(.001,colorRange));
  float control=smoothstep(1.,2.25,scale);
  float enhance=(.45+.55*control)*settings.x*2.5/(.7+settings.x);
+ float diagonal=abs(axis.y)/(length(axis)+.0001);
+ float confidence=smoothstep(.65,.97,coherence)*smoothstep(.08,.4,span);
+ float directionalMix=.65*confidence*smoothstep(.18,.75,diagonal);
+ directionalMix*=smoothstep(1.,1.5,scale)*chromaGuard;
+ if(directionalMix>.001){
+  vec3 guided=directional(t,f,axis,base);
+  base=mix(base,guided,directionalMix);
+ }
  vec3 result=mix(base,blur,noise*.74);
  float delta=lum(result)-lum(blur);
  float gain=smoothstep(.003,.028,abs(delta))*(1.-noise);
