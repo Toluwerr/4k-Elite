@@ -1089,7 +1089,7 @@ void main(){
           1 - 2.5 * y * y + 1.5 * y * y * y, -.5 * y * x * x]
       }
 
-      function temporalDetail(current, old, field, width, height, workspace) {
+      function temporalDetail(current, old, field, width, height, workspace, refined) {
         const columns = Math.floor(width / 8), rows = Math.floor(height / 8)
         if (workspace.motion?.length !== columns * rows * 4) workspace.motion = new Float32Array(columns * rows * 4)
         if (workspace.residual?.length !== width * height) workspace.residual = new Uint8Array(width * height)
@@ -1100,6 +1100,7 @@ void main(){
           if (!field.weights[tile] || x < 3 || y < 3 || x + 10 >= width || y + 10 >= height) continue
           const v = round(field.vectors[tile] / width), u = field.vectors[tile] - v * width
           const shift = refineTile(current, old, width, height, x, y, u, v)
+          if (refined) refined[tile] = shift
           if (!shift) continue
           const [dx, dy, confidence] = shift, ix = round(dx), iy = round(dy)
           const fx = dx - ix, fy = dy - iy
@@ -1124,7 +1125,7 @@ void main(){
         return valid ? { width, height, columns, rows, motion, residual } : null
       }
 
-      function temporalAlignment(current, old, field, width, height) {
+      function temporalAlignment(current, old, field, width, height, refined) {
         const cols = Math.floor(width / 8), rows = Math.floor(height / 8)
         const candidates = []
         let tested = 0
@@ -1134,7 +1135,7 @@ void main(){
           if (!field.weights[i]) continue
           tested++
           const v = round(field.vectors[i] / width), u = field.vectors[i] - v * width
-          const a = refineTile(current, old, width, height, col * 8, row * 8, u, v)
+          const a = refined && refined[i] !== undefined ? refined[i] : refineTile(current, old, width, height, col * 8, row * 8, u, v)
           if (a && a[2] > .25) candidates.push(a)
         }
         if (candidates.length < Math.max(4, tested * .3)) return null
@@ -1150,8 +1151,9 @@ void main(){
         const old = previous.y
         const field = motionField(current, old, width, height)
         if (!field) return null
-        const reconstruction = detail ? temporalDetail(current, old, field, width, height, workspace) : null
-        const alignment = temporalAlignment(current, old, field, width, height)
+        const refined = detail ? new Array(field.weights.length) : null
+        const reconstruction = detail ? temporalDetail(current, old, field, width, height, workspace, refined) : null
+        const alignment = temporalAlignment(current, old, field, width, height, refined)
         const { vectors, weights } = field
         let tile = 0
         const ref = previous.data, stride = width * 4
@@ -1708,9 +1710,15 @@ void main(){
         return [
           'const round = Math.round;',
           ...functions.map(fn => fn.toString()),
-          `self.onmessage = ({ data: { id, left, right } }) => {
+          `let previousFrame = null;
+          self.onmessage = ({ data: { id, left, right, previousId } }) => {
             try {
+              if (!left) {
+                if (!previousFrame || previousFrame.id !== previousId) throw Error('Motion worker frame cache mismatch.');
+                left = previousFrame.frame;
+              }
               const result = pairMotion(left, right);
+              previousFrame = { id, frame: right };
               const transfer = result?.forward ? [
                 result.dx.buffer, result.dy.buffer, result.usable.buffer,
                 result.forward.vectors.buffer, result.forward.weights.buffer,
@@ -1726,18 +1734,23 @@ void main(){
 
       function createMotionWorker() {
         if (typeof Worker !== 'function') return null
-        let worker, url, pending, sequence = 0, closed = false
+        let worker, url, pending, cachedFrame, cachedId = 0, sequence = 0, closed = false
         function settle(error, result) {
           if (!pending) return
           const task = pending
           pending = null
           clearInterval(task.timer)
           if (error) task.reject(error)
-          else task.resolve(result)
+          else {
+            cachedFrame = task.right
+            cachedId = task.id
+            task.resolve(result)
+          }
         }
         function dispose(error = Error('Motion worker stopped.')) {
           if (closed) return
           closed = true
+          cachedFrame = null
           settle(error)
           worker?.terminate()
           if (url) URL.revokeObjectURL(url)
@@ -1767,12 +1780,14 @@ void main(){
           })
           return new Promise((resolve, reject) => {
             const id = ++sequence
-            pending = { id, resolve, reject, timer: setInterval(() => {
+            pending = { id, right, resolve, reject, timer: setInterval(() => {
               if (cancelled) dispose(new DOMException('Cancelled', 'AbortError'))
             }, 40) }
             try {
-              const a = pack(left), b = pack(right)
-              worker.postMessage({ id, left: a, right: b }, [a.image.data.buffer, b.image.data.buffer])
+              const reused = left === cachedFrame
+              const a = reused ? null : pack(left), b = pack(right)
+              const transfer = a ? [a.image.data.buffer, b.image.data.buffer] : [b.image.data.buffer]
+              worker.postMessage({ id, left: a, right: b, previousId: reused ? cachedId : 0 }, transfer)
             } catch (error) {
               dispose(error)
             }
