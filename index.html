@@ -441,9 +441,9 @@
       const icon = (name) => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[name] + '"/></svg>'
       document.querySelectorAll('i[data-icon]').forEach((i) => (i.outerHTML = icon(i.dataset.icon)))
       const video = document.querySelector('video'),
-        frame = $('frame'),
         stage = $('stage'),
         view = $('view')
+      let frame = $('frame')
       const clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
         round = Math.round,
         sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -578,7 +578,31 @@ void main(){
 }`
       let gl, program, sourceTexture, residualTexture, motionTexture, historyEnabled, context2d, rotator
       let sourceSize, historySize, targetUniform, settingsUniform, cpuLuma
+      function cpuRenderer(replace = false) {
+        if (replace) {
+          const next = frame.cloneNode(false)
+          frame.replaceWith(next)
+          frame = next
+        }
+        gl = program = sourceTexture = residualTexture = motionTexture = null
+        sourceSize = historySize = null
+        context2d = frame.getContext('2d', { alpha: false, willReadFrequently: true })
+        if (!context2d) throw Error('No supported graphics renderer is available.')
+        $('engine').textContent = 'CPU rendering'
+      }
       function renderer() {
+        try {
+          initializeRenderer()
+        } catch (error) {
+          if (gl) {
+            if (program) gl.deleteProgram(program)
+            for (const texture of [sourceTexture, residualTexture, motionTexture]) if (texture) gl.deleteTexture(texture)
+          }
+          console.warn('WebGL setup failed:', error)
+          cpuRenderer(true)
+        }
+      }
+      function initializeRenderer() {
         gl = frame.getContext('webgl2', {
           alpha: false,
           antialias: false,
@@ -586,11 +610,7 @@ void main(){
           depth: false,
           stencil: false,
         })
-        if (!gl) {
-          context2d = frame.getContext('2d', { alpha: false, willReadFrequently: true })
-          $('engine').textContent = 'CPU rendering'
-          return
-        }
+        if (!gl) return cpuRenderer()
         program = gl.createProgram()
         for (const [type, code] of [
           [gl.VERTEX_SHADER, vertex],
@@ -599,7 +619,11 @@ void main(){
           const shader = gl.createShader(type)
           gl.shaderSource(shader, code)
           gl.compileShader(shader)
-          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader))
+          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            const message = gl.getShaderInfoLog(shader)
+            gl.deleteShader(shader)
+            throw Error(message || 'Shader compilation failed.')
+          }
           gl.attachShader(program, shader)
           gl.deleteShader(shader)
         }
@@ -632,6 +656,8 @@ void main(){
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4))
         gl.activeTexture(gl.TEXTURE0)
         gl.disable(gl.DITHER)
+        if (!sourceTexture || !residualTexture || !motionTexture || gl.getError() !== gl.NO_ERROR)
+          throw Error('Graphics resource initialization failed.')
         $('engine').textContent = 'WebGL 2'
       }
       function cpuRender(src, edge, detail, noise) {
