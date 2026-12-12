@@ -601,6 +601,7 @@ void main(){
           gl.compileShader(shader)
           if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader))
           gl.attachShader(program, shader)
+          gl.deleteShader(shader)
         }
         gl.linkProgram(program)
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program))
@@ -973,7 +974,8 @@ void main(){
                   scratch[k - 8] +
                   scratch[k + 8] +
                   scratch[k - stride * 2] +
-                  scratch[k + stride * 2]) /
+                  scratch[k + stride * 2] -
+                  center * 4) /
                 8
               if (c === 0) dr = delta
               else if (c === 1) dg = delta
@@ -1085,7 +1087,10 @@ void main(){
         if(error>Math.min(8,base*.55)||good<.94||Math.abs(dx)+Math.abs(dy)<.12)return null
         let total=0, reliable=0, mismatch=0
         const x=Math.floor(dx),y=Math.floor(dy),wx=cubicWeights(dx-x),wy=cubicWeights(dy-y)
-        for(let j=margin;j<height-margin;j+=Math.max(2,step-1))for(let i=margin;i<width-margin;i+=Math.max(2,step-1)){
+        const left=Math.max(1,1-x),right=Math.min(width-2,width-2-x)
+        const top=Math.max(1,1-y),bottom=Math.min(height-2,height-2-y)
+        const checkStep=Math.max(2,Math.floor(Math.sqrt((right-left)*(bottom-top)/500)))
+        for(let j=top;j<bottom;j+=checkStep)for(let i=left;i<right;i+=checkStep){
           const p=j*width+i,q=p+y*width+x
           let v=0
           for(let row=0;row<4;row++){
@@ -1302,7 +1307,7 @@ void main(){
           ...p,
           native: !!tracks.vide,
           fps: p.sourceRate,
-          count: tracks.vide?.samples.length ?? Math.max(1, round((p.duration * p.sourceRate) / 1e6)),
+          count: tracks.vide?.samples.length ?? Math.max(1, Math.ceil(((p.duration - .5) * p.sourceRate) / 1e6)),
         }
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d', { alpha: false })
@@ -2395,6 +2400,7 @@ void main(){
             }
           }
           if (!index) throw Error('No frames were decoded.')
+          if (!p.native && index !== p.count) throw Error('The source did not produce the expected frame count.')
           $('phase').textContent = 'Finalizing file'
           await encoder.flush()
           await drain()
