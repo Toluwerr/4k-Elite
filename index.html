@@ -1218,6 +1218,39 @@ void main(){
         return reconstruction
       }
 
+      function deringLines(data, ref, span, lines, step, pitch, amount) {
+        for (let line = 0; line < lines; line++) {
+          const offset = line * pitch
+          for (let x = 6; x + 5 < span; x++) {
+            const p = offset + x * step, q = p - step
+            const jump = ref[p + 1] - ref[q + 1]
+            if (Math.abs(jump) < 48) continue
+            const sign = Math.sign(jump)
+            const left = (ref[q - 3 * step + 1] + ref[q - 4 * step + 1] + ref[q - 5 * step + 1]) / 3
+            const right = (ref[p + 3 * step + 1] + ref[p + 4 * step + 1] + ref[p + 5 * step + 1]) / 3
+            if ((right - left) * sign < 42) continue
+            let spread = 0
+            for (let k = 3; k <= 5; k++) spread = Math.max(spread, Math.abs(ref[q - k * step + 1] - left), Math.abs(ref[p + k * step + 1] - right))
+            if (spread > 4) continue
+            const a = (ref[q + 1] - left) * sign, b = (ref[p + 1] - right) * sign
+            const c = (ref[q - step + 1] - left) * sign, d = (ref[p + step + 1] - right) * sign
+            if (a > -3 || b < 3 || c < 2 || d > -2 || Math.max(-a, b, c, -d) > Math.min(24, Math.abs(jump) * .25)) continue
+            if (Math.max(c, -d) > Math.max(-a, b) * 1.1) continue
+            const gain = amount * .8 * (1 - spread / 8)
+            for (let channel = 0; channel < 3; channel++) {
+              const lo = (ref[q - 3 * step + channel] + ref[q - 4 * step + channel] + ref[q - 5 * step + channel]) / 3
+              const hi = (ref[p + 3 * step + channel] + ref[p + 4 * step + channel] + ref[p + 5 * step + channel]) / 3
+              for (let k = 0; k < 3; k++) {
+                const u = q - k * step + channel, v = p + k * step + channel
+                const weight = gain * (k === 2 ? .75 : 1)
+                data[u] += clamp(lo - ref[u], -18, 18) * weight
+                data[v] += clamp(hi - ref[v], -18, 18) * weight
+              }
+            }
+          }
+        }
+      }
+
       function blockPhase(data, span, lines, step, pitch) {
         const scores = new Float64Array(8), counts = new Uint32Array(8), support = new Uint32Array(8)
         const bands = Array.from({ length: 8 }, () => new Set())
@@ -1320,6 +1353,10 @@ void main(){
         const { data, width, height } = image
         softenBlocks(data, width, height, 4, width * 4, amount)
         softenBlocks(data, height, width, width * 4, 4, amount)
+        scratch.set(data)
+        deringLines(data, scratch, width, height, 4, width * 4, amount)
+        scratch.set(data)
+        deringLines(data, scratch, height, width, width * 4, 4, amount)
         scratch.set(data)
         const stride = width * 4
         for (let y = 5; y < height - 5; y++) {
