@@ -714,10 +714,53 @@ void main(){
         return y
       }
 
+      function halfLuma(data, width, height) {
+        const w = Math.floor(width / 2), h = Math.floor(height / 2)
+        const pixels = new Uint8Array(w * h)
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const i = y * 2 * width + x * 2
+          pixels[y * w + x] = (data[i] + data[i + 1] + data[i + width] + data[i + width + 1] + 2) >> 2
+        }
+        return { pixels, w, h }
+      }
+
+      function pyramidGuide(current, old, width, height) {
+        const a = halfLuma(current, width, height), b = halfLuma(old, width, height)
+        const reach = Math.min(24, Math.floor(Math.min(a.w, a.h) / 2))
+        return (px, py) => {
+          const x = px / 2, y = py / 2
+          let lo = 255, hi = 0
+          for (let v = 0; v < 4; v++) for (let u = 0; u < 4; u++) {
+            const z = a.pixels[(y + v) * a.w + x + u]
+            lo = Math.min(lo, z)
+            hi = Math.max(hi, z)
+          }
+          if (hi - lo < 12) return null
+          let best = Infinity, second = Infinity, dx = 0, dy = 0
+          for (let v = Math.max(-reach, -y); v <= Math.min(reach, a.h - y - 4); v++) {
+            for (let u = Math.max(-reach, -x); u <= Math.min(reach, a.w - x - 4); u++) {
+              let cost = .4 * (Math.abs(u) + Math.abs(v))
+              for (let j = 0; j < 4 && cost < second; j++) {
+                const p = (y + j) * a.w + x, q = p + v * a.w + u
+                for (let i = 0; i < 4; i++) cost += Math.abs(a.pixels[p + i] - b.pixels[q + i])
+              }
+              if (cost < best) {
+                second = best
+                best = cost
+                dx = u
+                dy = v
+              } else if (cost < second) second = cost
+            }
+          }
+          return best <= 180 && second - best >= 3 ? [dx * 2, dy * 2] : null
+        }
+      }
+
       function motionField(current, old, width, height, wide = false) {
         const reach = Math.min(wide ? 24 : 7, Math.floor((Math.min(width, height) - 1) / 2))
         const columns = Math.ceil(width / 48)
         const guides = wide ? new Array(columns * Math.ceil(height / 48)) : null
+        let pyramid
         function localGuide(x, y) {
           const column = Math.floor(x / 48),
             row = Math.floor(y / 48)
@@ -802,6 +845,14 @@ void main(){
                   b = dy
                 for (let v = -step; v <= step; v += step)
                   for (let u = -step; u <= step; u += step) if (u || v) test(a + u, b + v)
+              }
+            }
+            if (wide && best > 24 && width >= 32 && height >= 32 && minimum > reach * 2) {
+              pyramid ??= pyramidGuide(current, old, width, height)
+              const guide = pyramid(x, y)
+              if (guide) {
+                const [a, b] = guide
+                for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) test(a + u, b + v)
               }
             }
             if (minimum <= reach * 2 && (dx !== panX || dy !== panY)) continue
