@@ -1227,6 +1227,149 @@ void main(){
         }
       }
 
+      const panFragment = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D firstFrame;
+uniform sampler2D lastFrame;
+uniform ivec2 size;
+uniform vec2 displacement;
+uniform float fraction;
+out vec4 color;
+vec4 cubic(float x){
+ float y=1.-x;
+ return vec4(-.5*x*y*y,1.-2.5*x*x+1.5*x*x*x,1.-2.5*y*y+1.5*y*y*y,-.5*y*x*x);
+}
+vec3 sampleCubic(sampler2D src,ivec2 p,vec2 f){
+ vec4 wx=cubic(f.x),wy=cubic(f.y);
+ vec3 value=vec3(0);
+ for(int j=0;j<4;j++){
+  vec3 row=vec3(0);
+  for(int i=0;i<4;i++)row+=wx[i]*texelFetch(src,p+ivec2(i-1,j-1),0).rgb;
+  value+=wy[j]*row;
+ }
+ return value;
+}
+void main(){
+ ivec2 p=ivec2(int(gl_FragCoord.x),size.y-1-int(gl_FragCoord.y));
+ vec2 a=-fraction*displacement,b=(1.-fraction)*displacement;
+ ivec2 ia=p+ivec2(floor(a)),ib=p+ivec2(floor(b));
+ if(any(lessThan(min(ia,ib),ivec2(1)))||any(greaterThanEqual(max(ia,ib),size-ivec2(2)))||
+    any(lessThan(p,ivec2(1)))||any(greaterThanEqual(p,size-ivec2(2)))){
+  color=vec4(fraction<.5?texelFetch(firstFrame,p,0).rgb:texelFetch(lastFrame,p,0).rgb,1.);
+  return;
+ }
+ color=vec4(mix(sampleCubic(firstFrame,ia,fract(a)),sampleCubic(lastFrame,ib,fract(b)),fraction),1.);
+}`
+
+      function createPanRenderer() {
+        const canvas = document.createElement('canvas')
+        const gpu = canvas.getContext('webgl2', {
+          alpha: false, antialias: false, preserveDrawingBuffer: true, depth: false, stencil: false
+        })
+        if (!gpu) return null
+        let program, textures = [], vao
+        let width = 0, height = 0, left = null, right = null
+        function dispose() {
+          if (program) gpu.deleteProgram(program)
+          if (vao) gpu.deleteVertexArray(vao)
+          for (const texture of textures) gpu.deleteTexture(texture)
+          textures = []
+          left = right = null
+          canvas.width = canvas.height = 1
+        }
+        try {
+          program = gpu.createProgram()
+          for (const [type, code] of [[gpu.VERTEX_SHADER, vertex], [gpu.FRAGMENT_SHADER, panFragment]]) {
+            const shader = gpu.createShader(type)
+            gpu.shaderSource(shader, code)
+            gpu.compileShader(shader)
+            if (!gpu.getShaderParameter(shader, gpu.COMPILE_STATUS)) {
+              const message = gpu.getShaderInfoLog(shader)
+              gpu.deleteShader(shader)
+              throw Error(message || 'Motion shader compilation failed.')
+            }
+            gpu.attachShader(program, shader)
+            gpu.deleteShader(shader)
+          }
+          gpu.linkProgram(program)
+          if (!gpu.getProgramParameter(program, gpu.LINK_STATUS)) throw Error('Motion shader linking failed.')
+          gpu.useProgram(program)
+          vao = gpu.createVertexArray()
+          gpu.bindVertexArray(vao)
+          gpu.disable(gpu.DITHER)
+          gpu.disable(gpu.BLEND)
+          gpu.uniform1i(gpu.getUniformLocation(program, 'firstFrame'), 0)
+          gpu.uniform1i(gpu.getUniformLocation(program, 'lastFrame'), 1)
+          const size = gpu.getUniformLocation(program, 'size')
+          const displacement = gpu.getUniformLocation(program, 'displacement')
+          const fraction = gpu.getUniformLocation(program, 'fraction')
+          for (let i = 0; i < 2; i++) {
+            const texture = gpu.createTexture()
+            if (!texture) throw Error('Motion texture allocation failed.')
+            textures.push(texture)
+            gpu.activeTexture(gpu.TEXTURE0 + i)
+            gpu.bindTexture(gpu.TEXTURE_2D, texture)
+            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_MIN_FILTER, gpu.NEAREST)
+            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_MAG_FILTER, gpu.NEAREST)
+            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_WRAP_S, gpu.CLAMP_TO_EDGE)
+            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_WRAP_T, gpu.CLAMP_TO_EDGE)
+          }
+          const max = Math.min(gpu.getParameter(gpu.MAX_TEXTURE_SIZE), gpu.getParameter(gpu.MAX_RENDERBUFFER_SIZE))
+          function draw(a, b, dx, dy, t) {
+            if (gpu.isContextLost() || a.width !== b.width || a.height !== b.height ||
+                a.width > max || a.height > max || !a.width || !a.height)
+              throw Error('Motion renderer unavailable.')
+            const resized = width !== a.width || height !== a.height
+            if (resized) {
+              width = canvas.width = a.width
+              height = canvas.height = a.height
+              left = right = null
+            }
+            if (left !== a || right !== b) {
+              for (const [i, image] of [[0, a], [1, b]]) {
+                gpu.activeTexture(gpu.TEXTURE0 + i)
+                gpu.bindTexture(gpu.TEXTURE_2D, textures[i])
+                if (resized) gpu.texImage2D(gpu.TEXTURE_2D, 0, gpu.RGBA8, width, height, 0, gpu.RGBA, gpu.UNSIGNED_BYTE, image.data)
+                else gpu.texSubImage2D(gpu.TEXTURE_2D, 0, 0, 0, width, height, gpu.RGBA, gpu.UNSIGNED_BYTE, image.data)
+              }
+              left = a
+              right = b
+            }
+            gpu.viewport(0, 0, width, height)
+            gpu.uniform2i(size, width, height)
+            gpu.uniform2f(displacement, dx, dy)
+            gpu.uniform1f(fraction, t)
+            gpu.drawArrays(gpu.TRIANGLES, 0, 3)
+            if (gpu.getError() !== gpu.NO_ERROR || gpu.isContextLost()) throw Error('Motion rendering failed.')
+            return canvas
+          }
+          const w = 24, h = 20
+          const a = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }
+          const b = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }
+          for (let i = 0; i < a.data.length; i++) {
+            a.data[i] = i % 4 === 3 ? 255 : (i * 131 + Math.floor(i / 13) * 17) % 256
+            b.data[i] = i % 4 === 3 ? 255 : (i * 71 + Math.floor(i / 17) * 23) % 256
+          }
+          const expected = new Uint8ClampedArray(a.data.length), actual = new Uint8Array(a.data.length)
+          for (const [dx, dy, t] of [[2.375, 1.625, .5], [-3.125, .875, .25], [4, -2, .75]]) {
+            panFrame(a.data, b.data, w, h, dx, dy, t, expected)
+            draw(a, b, dx, dy, t)
+            gpu.readPixels(0, 0, w, h, gpu.RGBA, gpu.UNSIGNED_BYTE, actual)
+            if (gpu.getError() !== gpu.NO_ERROR) throw Error('Motion renderer validation failed.')
+            for (let y = 0; y < h; y++) for (let x = 0; x < w * 4; x++) {
+              if (Math.abs(expected[y * w * 4 + x] - actual[(h - 1 - y) * w * 4 + x]) > 1)
+                throw Error('Motion renderer failed its pixel comparison.')
+            }
+          }
+          return { draw, dispose }
+        } catch (error) {
+          dispose()
+          console.warn('GPU motion interpolation disabled:', error)
+          return null
+        }
+      }
+
       function refineOcclusion(a, b, width, height, motion, t, data) {
         const { columns, rows, forward, backward } = motion
         if (!forward || !backward) return
@@ -1442,38 +1585,63 @@ void main(){
         const ctx = canvas.getContext('2d', { alpha: false })
         let left,
           image,
-          index = 0
+          index = 0,
+          panRenderer,
+          panAttempted = false
         const timestamp = () => round((index * 1e6) / p.fps)
-        for await (const { src, time } of pictures(source)) {
-          check()
-          const right = process(src, time)
-          if (left) {
-            const { width, height } = left.image
-            if (!image || canvas.width !== width || canvas.height !== height) {
-              canvas.width = width
-              canvas.height = height
-              image = ctx.createImageData(width, height)
+        try {
+          for await (const { src, time } of pictures(source)) {
+            check()
+            const right = process(src, time)
+            if (left) {
+              const { width, height } = left.image
+              if (!image || canvas.width !== width || canvas.height !== height) {
+                canvas.width = width
+                canvas.height = height
+                image = ctx.createImageData(width, height)
+              }
+              let field
+              while (index < p.count && timestamp() < right.time) {
+                check()
+                const time = timestamp()
+                const t = clamp((time - left.time) / (right.time - left.time), 0, 1)
+                if (t > 0.001 && field === undefined) field = pairMotion(left, right)
+                let result = null
+                if (field?.pan && t > .001 && t < .999 && gl) {
+                  if (!panAttempted) {
+                    panAttempted = true
+                    panRenderer = createPanRenderer()
+                  }
+                  if (panRenderer) {
+                    try {
+                      result = panRenderer.draw(left.image, right.image, field.pan.dx, field.pan.dy, t)
+                    } catch (error) {
+                      panRenderer.dispose()
+                      panRenderer = null
+                      console.warn('GPU motion interpolation failed:', error)
+                    }
+                  }
+                }
+                if (!result) {
+                  if (field) {
+                    intermediate(left, right, field, t, image)
+                    ctx.putImageData(image, 0, 0)
+                  } else ctx.putImageData(left.image, 0, 0)
+                  result = canvas
+                }
+                yield { src: result, time }
+                index++
+              }
             }
-            let field
-            while (index < p.count && timestamp() < right.time) {
-              check()
-              const time = timestamp()
-              const t = clamp((time - left.time) / (right.time - left.time), 0, 1)
-              if (t > 0.001 && field === undefined) field = pairMotion(left, right)
-              if (field) {
-                intermediate(left, right, field, t, image)
-                ctx.putImageData(image, 0, 0)
-              } else ctx.putImageData(left.image, 0, 0)
-              yield { src: canvas, time }
-              index++
-            }
+            left = right
           }
-          left = right
-        }
-        while (left && index < p.count) {
-          check()
-          yield { src: left.canvas, time: timestamp() }
-          index++
+          while (left && index < p.count) {
+            check()
+            yield { src: left.canvas, time: timestamp() }
+            index++
+          }
+        } finally {
+          panRenderer?.dispose()
         }
       }
 
