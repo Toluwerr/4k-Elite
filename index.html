@@ -1626,6 +1626,50 @@ void main(){
         rows.forEach((row, i) => row.forEach((n, j) => view.setUint32(4 * (i * columns + j), n)))
         return b
       }
+      function encoderLevels(width, height, fps, bitrate, format) {
+        if (format === 'mp4') {
+          const mbw = Math.ceil(width / 16), mbh = Math.ceil(height / 16), blocks = mbw * mbh
+          return [
+            [51, 36864, 983040, 240000000],
+            [52, 36864, 2073600, 240000000],
+            [60, 139264, 4177920, 240000000],
+            [61, 139264, 8355840, 480000000],
+            [62, 139264, 16711680, 800000000],
+          ].filter(([, size, rate, bits]) => blocks <= size && blocks * fps <= rate &&
+            Math.max(mbw, mbh) <= Math.floor(Math.sqrt(size * 8)) && bitrate <= bits)
+            .map(([level]) => level.toString(16).padStart(2, '0'))
+        }
+        const size = Math.ceil(width / 8) * 8 * Math.ceil(height / 8) * 8
+        return [
+          [50, 8912896, 311951360, 60000000],
+          [51, 8912896, 588251136, 120000000],
+          [52, 8912896, 1176502272, 180000000],
+          [60, 35651584, 1176502272, 180000000],
+          [61, 35651584, 2353004544, 240000000],
+          [62, 35651584, 4706009088, 480000000],
+        ].filter(([, pixels, rate, bits]) => size <= pixels && size * fps <= rate && bitrate <= bits)
+          .map(([level]) => String(level))
+      }
+
+      function videoBitrate(quality, width, height, fps) {
+        return Math.max(1000000, round(quality * 1e6 * Math.pow(width * height / (3840 * 2160), .75) *
+          clamp(Math.pow(fps / 30, .8), .65, 3)))
+      }
+
+      function videoTiming(samples, duration) {
+        const times = samples.map(s => s.time).sort((a, b) => a - b)
+        if (!times.length || times[0] !== 0 || times.at(-1) >= duration)
+          throw Error('Invalid encoded video timeline.')
+        for (let i = 0; i < samples.length; i++) {
+          const next = times[i + 1] ?? duration
+          if (next <= times[i]) throw Error('Duplicate encoded frame timestamp.')
+          samples[i].delta = next - times[i]
+          samples[i].composition = samples[i].time - times[i]
+          if (samples[i].delta > 0xffffffff || Math.abs(samples[i].composition) > 0x7fffffff)
+            throw Error('Encoded frame timing exceeds MP4 limits.')
+        }
+      }
+
       function mp4Track(track, length) {
         const { samples, scale, desc } = track,
           isVideo = track.type === 'vide',
@@ -1633,6 +1677,7 @@ void main(){
         const w = isVideo ? frame.width : 0,
           h = isVideo ? frame.height : 0
         const durations = [],
+          composition = [],
           keys = [],
           sizes = zero(samples.length * 4),
           offsets = zero(samples.length * 8)
@@ -1643,6 +1688,9 @@ void main(){
           total += s.delta
           if (durations.at(-1)?.[1] === s.delta) durations.at(-1)[0]++
           else durations.push([1, s.delta])
+          const shift = s.composition || 0
+          if (composition.at(-1)?.[1] === shift) composition.at(-1)[0]++
+          else composition.push([1, shift])
           if (s.key) keys.push([i + 1])
           sz.setUint32(4 * i, s.size)
           co.setBigUint64(8 * i, BigInt(s.pos))
@@ -1686,6 +1734,8 @@ void main(){
           'stbl',
           box('stsd', desc),
           full('stts', 0, 0, u32(durations.length), tableBytes(durations, 2)),
+          isVideo && composition.some(row => row[1])
+            ? full('ctts', 1, 0, u32(composition.length), tableBytes(composition, 2)) : zero(0),
           isVideo ? full('stss', 0, 0, u32(keys.length), tableBytes(keys, 1)) : zero(0),
           full('stsc', 0, 0, u32(1), u32(1), u32(1), u32(1)),
           full('stsz', 0, 0, u32(0), u32(samples.length), sizes),
@@ -1771,11 +1821,8 @@ void main(){
         }
         async push(p) {
           if (p.desc) this.track.desc = videoDescription(p.desc)
-          const prev = this.track.samples.at(-1)
-          if (prev) {
-            prev.delta = p.time - prev.time
-            if (prev.delta <= 0) throw Error('The encoder reordered frames. Try WebM instead.')
-          }
+          if (!Number.isSafeInteger(p.time) || p.time < 0 || p.time >= this.duration)
+            throw Error('Invalid encoded frame timestamp.')
           await this.audioUntil(p.time / 1e6)
           this.track.samples.push({
             key: p.key,
@@ -1788,8 +1835,7 @@ void main(){
         async finish() {
           await this.audioUntil(Infinity)
           if (!this.track.desc) throw Error('Missing H.264 configuration. Try WebM.')
-          const last = this.track.samples.at(-1)
-          last.delta = Math.max(1, this.duration - last.time)
+          videoTiming(this.track.samples, this.duration)
           const len = round(this.duration / 1000)
           const mv = full(
             'mvhd',
@@ -1845,6 +1891,7 @@ void main(){
           this.cues = []
           this.blocks = []
           this.base = 0
+          this.lastVideoTime = -1
         }
         async begin() {
           const e = element,
@@ -1921,6 +1968,8 @@ void main(){
           this.blocks = []
         }
         async push(p) {
+          if (p.time <= this.lastVideoTime) throw Error('The WebM encoder reordered frames. Try MP4.')
+          this.lastVideoTime = p.time
           const t = round(p.time / 1000)
           this.audioUntil(t)
           if (p.key) {
@@ -2186,30 +2235,32 @@ void main(){
           )
           const count = native
             ? tracks.vide.samples.length
-            : Math.max(
-                1,
-                smooth || (tracks?.nominal && !+$('rate').value)
-                  ? round((duration * fps) / 1e6)
-                  : Math.ceil((duration * fps) / 1e6 - 0.0001),
-              )
+            : Math.max(1, Math.ceil(((duration - .5) * fps) / 1e6))
           const sound = $('sound').checked && !$('sound').disabled
           const copy = tracks?.soun?.codec === 'mp4a' && child(tracks.soun.desc.subarray(44), 'esds')
-          const bitrate = round(+$('quality').value * 1e6 * clamp(fps / 30, 1, 1.6))
-          const base = { width: fullWidth, height: fullHeight, bitrate, framerate: fps, latencyMode: 'realtime' }
+          const bitrate = videoBitrate(+$('quality').value, fullWidth, fullHeight, fps)
+          const base = { width: fullWidth, height: fullHeight, bitrate, framerate: fps, bitrateMode: 'variable' }
           let chosen
           for (const format of $('format').value === 'auto' ? ['mp4', 'webm'] : [$('format').value]) {
             if (format === 'mp4' && sound && !copy) continue
             if (format === 'webm' && sound && !window.AudioEncoder) continue
-            const level = fullWidth * fullHeight > 8912896 ? '3c' : fps > 30.01 ? '34' : '33'
-            for (const codec of format === 'mp4'
-              ? ['avc1.6400' + level, 'avc1.4d00' + level, 'avc1.4200' + level]
-              : ['vp09.00.' + (level === '3c' ? '60' : level === '34' ? '52' : '51') + '.08']) {
-              const config = { ...base, codec }
-              if (format === 'mp4') config.avc = { format: 'avc' }
-              if ((await VideoEncoder.isConfigSupported(config)).supported) {
-                chosen = { format, config, duration, count, fps, native, sound, smooth, sourceRate }
-                break
+            const levels = encoderLevels(fullWidth, fullHeight, fps, bitrate, format)
+            const codecs = format === 'mp4'
+              ? levels.flatMap(level => ['avc1.6400' + level, 'avc1.4d00' + level, 'avc1.4200' + level])
+              : levels.map(level => 'vp09.00.' + level + '.08')
+            const modes = format === 'mp4' ? ['quality', 'realtime'] : ['realtime']
+            for (const latencyMode of modes) {
+              for (const codec of codecs) {
+                if (id !== planning) return
+                const config = { ...base, codec, latencyMode }
+                if (format === 'mp4') config.avc = { format: 'avc' }
+                try {
+                  if (!(await VideoEncoder.isConfigSupported(config)).supported) continue
+                  chosen = { format, config, duration, count, fps, native, sound, smooth, sourceRate }
+                  break
+                } catch {}
               }
+              if (chosen) break
             }
             if (chosen) break
           }
@@ -2265,14 +2316,20 @@ void main(){
           await writer.begin()
           const packets = []
           let written = 0
+          const submitted = new Set()
           encoder = new VideoEncoder({
-            output: (c, m) =>
+            output: (c, m) => {
+              if (!submitted.delete(c.timestamp)) {
+                failure = Error('Encoder returned an unexpected or duplicate timestamp.')
+                return
+              }
               packets.push({
                 data: packet(c),
                 time: c.timestamp,
                 key: c.type === 'key',
                 desc: m.decoderConfig?.description,
-              }),
+              })
+            },
             error: (e) => (failure = e),
           })
           encoder.configure(p.config)
@@ -2285,12 +2342,14 @@ void main(){
             if (failure) throw failure
           }
           let index = 0,
+            lastTime = -1,
             lastKey = -Infinity,
             lastUI = 0
           const started = performance.now()
           $('phase').textContent = '4K at ' + Number(p.fps.toFixed(3)) + ' fps'
           for await (const { src, time, reconstruction } of exportFrames(p)) {
             check()
+            if (failure) throw failure
             while (encoder.encodeQueueSize >= 3) {
               await sleep(5)
               check()
@@ -2298,13 +2357,17 @@ void main(){
             }
             await drain()
             render(src, undefined, reconstruction)
+            if (!Number.isSafeInteger(time) || time < 0 || time >= p.duration || time <= lastTime)
+              throw Error('Invalid source frame timestamp.')
+            lastTime = time
             const f = new VideoFrame(frame, {
               timestamp: time,
-              duration: Math.min(round(1e6 / p.fps), p.duration - time),
+              duration: Math.max(1, Math.min(round(1e6 / p.fps), p.duration - time)),
             })
             const keyFrame = time - lastKey >= 1999900
             if (keyFrame) lastKey = time
             try {
+              submitted.add(time)
               encoder.encode(f, { keyFrame })
             } finally {
               f.close()
@@ -2336,7 +2399,7 @@ void main(){
           await encoder.flush()
           await drain()
           check()
-          if (written !== index) throw Error('Encoder skipped frames. Try a different format or lower frame rate.')
+          if (written !== index || submitted.size) throw Error('Encoder skipped frames. Try a different format or lower frame rate.')
           $('cancel').disabled = true
           const blob = await writer.finish()
           if (blob) {
