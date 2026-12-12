@@ -717,6 +717,7 @@ void main(){
   vec3 guided=directional(t,f,axis,base);
   base=mix(base,guided,directionalMix);
  }
+ float historyInfluence=0.;
  if(historyEnabled && scale>1.05){
   ivec2 tile=ivec2(floor(pos/8.));
   ivec2 count=textureSize(historyMotion,0);
@@ -729,7 +730,10 @@ void main(){
     vec2 p=pos+motion.xy;
     float residual=texture(historyResidual,(p+.5)/size).r-128./255.;
     float phase=max(min(f.x,1.-f.x),min(f.y,1.-f.y));
-    base+=clamp(residual,-.125,.125)*.75*motion.z*boundary*min(1.,phase*2.)*(1.-noise);
+    float support=.75*motion.z*boundary*min(1.,phase*2.)*(1.-noise);
+    float correction=clamp(residual,-.125,.125)*support;
+    base+=correction;
+    historyInfluence=smoothstep(.002,.025,abs(correction));
    }
   }
  }
@@ -743,15 +747,15 @@ void main(){
  float slope=position*(1.-position)*(2.*position-1.)*extent;
  float profile=slope*1.85*clearEdge*enhance*chromaGuard;
  result+=detail+edge*strength*settings.x*.86+profile;
- if(!historyEnabled&&extent<.22&&scale>1.05&&settings.y>.001&&settings.z<.999){
+ if(historyInfluence<.999&&extent<.22&&scale>1.05&&settings.y>.001&&settings.z<.999){
   vec2 periodic=periodicDetail(l,f,axis,scale);
-  float weight=periodic.y*settings.y*(1.-settings.z)*smoothstep(1.,2.,scale)*chromaGuard;
+  float weight=periodic.y*settings.y*(1.-settings.z)*smoothstep(1.,2.,scale)*chromaGuard*(1.-historyInfluence);
   result+=clamp(periodic.x-lum(result),-.12,.12)*weight;
  }
- if(!historyEnabled)result=geometricEdge(t,l,f,axis,coherence,scale,noise,result);
+ if(historyInfluence<.999)result=mix(result,geometricEdge(t,l,f,axis,coherence,scale,noise,result),1.-historyInfluence);
  float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045;
  result=clamp(clamp(result,lo-limit,hi+limit),0.,1.);
- if(!historyEnabled&&settings.x>.001)result=mix(result,restoreChroma(t,l,axis,coherence,scale,result),smoothstep(0.,.3,settings.x));
+ if(historyInfluence<.999&&settings.x>.001)result=mix(result,restoreChroma(t,l,axis,coherence,scale,result),smoothstep(0.,.3,settings.x)*(1.-historyInfluence));
  color=vec4(result,1.);
 }`
       let gl, program, sourceTexture, residualTexture, motionTexture, historyEnabled, context2d, rotator
@@ -2000,6 +2004,10 @@ void main(){
         refineOcclusion(a, b, width, height, motion, t, data)
       }
 
+      function usesTemporalDetail(p) {
+        return $('motion').checked && !p.smooth && !!gl && fullWidth > video.videoWidth && fullHeight > video.videoHeight
+      }
+
       async function* exportFrames(p) {
         const amount = $('compression').value / 100,
           temporal = $('motion').checked
@@ -2007,7 +2015,7 @@ void main(){
           yield* pictures(p)
           return
         }
-        const process = sourceProcessor(amount, temporal, temporal && !p.smooth && !!gl && fullWidth > video.videoWidth && fullHeight > video.videoHeight)
+        const process = sourceProcessor(amount, temporal, usesTemporalDetail(p))
         if (!p.smooth) {
           for await (const { src, time } of pictures(p)) {
             check()
@@ -2250,8 +2258,8 @@ void main(){
         }
       }
 
-      function refineProjection(src, controls, reconstruction) {
-        if (projectionUnavailable || reconstruction) return
+      function refineProjection(src, controls, temporalDetailMode) {
+        if (projectionUnavailable || temporalDetailMode) return
         const w = src.videoWidth || src.displayWidth || src.width
         const h = src.videoHeight || src.displayHeight || src.height
         if (!w || !h || (src.visibleRect && (src.visibleRect.width !== w || src.visibleRect.height !== h))) return
@@ -2282,7 +2290,7 @@ void main(){
         }
       }
 
-      function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100), reconstruction = null) {
+      function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100), reconstruction = null, temporalDetailMode = false) {
         const strength = $('compression').value / 100
         if (src === video && strength) {
           if (strength !== previewStrength) {
@@ -2331,7 +2339,7 @@ void main(){
         gl.uniform3f(settingsUniform, ...controls)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         if (gl.getError() !== gl.NO_ERROR) throw Error('The graphics device could not process this frame.')
-        refineProjection(src, controls, reconstruction)
+        refineProjection(src, controls, temporalDetailMode || !!reconstruction)
       }
       const bytes = (...a) => Uint8Array.of(...a),
         str = (s) => new TextEncoder().encode(s),
@@ -3286,6 +3294,7 @@ void main(){
             lastUI = 0
           const started = performance.now()
           $('phase').textContent = '4K at ' + Number(p.fps.toFixed(3)) + ' fps'
+          const temporalDetailMode = usesTemporalDetail(p)
           for await (const { src, time, reconstruction } of exportFrames(p)) {
             check()
             if (failure) throw failure
@@ -3295,7 +3304,7 @@ void main(){
               await drain()
             }
             await drain()
-            render(src, undefined, reconstruction)
+            render(src, undefined, reconstruction, temporalDetailMode)
             if (!Number.isSafeInteger(time) || time < 0 || time >= p.duration || time <= lastTime)
               throw Error('Invalid source frame timestamp.')
             lastTime = time
