@@ -603,6 +603,56 @@ vec2 periodicDetail(float l[16],vec2 f,vec2 axis,float scale){
  }
  return vec2(predicted,confidence);
 }
+float maxChannel(vec3 v){return max(v.r,max(v.g,v.b));}
+vec3 restoreChroma(vec3 t[16],float l[16],vec2 axis,float coherence,float scale,vec3 result){
+ if(coherence<.75||scale<=1.05||abs(axis.y)/(length(axis)+.0001)>.90)return result;
+ float low=l[0],high=l[0];
+ for(int k=1;k<16;k++){low=min(low,l[k]);high=max(high,l[k]);}
+ float range=high-low;
+ if(range<.15)return result;
+ vec3 c[16],a=vec3(0),b=vec3(0);
+ float aw=0.,bw=0.;
+ for(int k=0;k<16;k++){
+  c[k]=t[k]-l[k];
+  float q=clamp((l[k]-low)/range,0.,1.);
+  float u=1.-smoothstep(.04,.22,q),v=smoothstep(.78,.96,q);
+  a+=u*c[k];b+=v*c[k];aw+=u;bw+=v;
+ }
+ if(min(aw,bw)<2.5)return result;
+ a/=aw;b/=bw;
+ float span=maxChannel(abs(b-a));
+ if(span<.025)return result;
+ float error=0.,tail=0.,spread=0.,peakC=0.,peakY=0.;
+ for(int j=0;j<4;j++)for(int i=0;i<4;i++){
+  int k=j*4+i;
+  float q=clamp((l[k]-low)/range,0.,1.);
+  float d=maxChannel(abs(c[k]-mix(a,b,q))),w=abs(q-.5)*2.;
+  error+=d*d;tail+=w*d*d;spread+=w;
+  if(i<3){
+   peakC=max(peakC,maxChannel(abs(c[k+1]-c[k])));
+   peakY=max(peakY,abs(l[k+1]-l[k]));
+  }
+  if(j<3){
+   peakC=max(peakC,maxChannel(abs(c[k+4]-c[k])));
+   peakY=max(peakY,abs(l[k+4]-l[k]));
+  }
+ }
+ float blur=1.-smoothstep(.55,.88,(peakC/span)/max(.001,peakY/range));
+ float weight=smoothstep(.75,.95,coherence)*smoothstep(.15,.35,range)*
+  smoothstep(.025,.08,span)*(1.-smoothstep(.22,.65,sqrt(error/16.)/span))*
+  (1.-smoothstep(.25,.65,sqrt(tail/max(1.,spread))/span))*blur;
+ if(weight<.001)return result;
+ float y=lum(result);
+ vec3 delta=mix(a,b,clamp((y-low)/range,0.,1.))-(result-y);
+ delta-=lum(delta);
+ delta*=min(1.,.065/max(.00001,maxChannel(abs(delta))))*.75*weight*smoothstep(1.05,2.,scale);
+ float safe=1.;
+ for(int k=0;k<3;k++){
+  if(delta[k]>.000001)safe=min(safe,(1.-result[k])/delta[k]);
+  else if(delta[k]<-.000001)safe=min(safe,-result[k]/delta[k]);
+ }
+ return result+delta*clamp(safe,0.,1.);
+}
 void main(){
  vec2 size=vec2(textureSize(source,0));
  vec2 pos=vec2(gl_FragCoord.x,target.y-gl_FragCoord.y)*size/target-.5;
@@ -700,7 +750,9 @@ void main(){
  }
  if(!historyEnabled)result=geometricEdge(t,l,f,axis,coherence,scale,noise,result);
  float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045;
- color=vec4(clamp(result,lo-limit,hi+limit),1.);
+ result=clamp(clamp(result,lo-limit,hi+limit),0.,1.);
+ if(!historyEnabled&&settings.x>.001)result=mix(result,restoreChroma(t,l,axis,coherence,scale,result),smoothstep(0.,.3,settings.x));
+ color=vec4(result,1.);
 }`
       let gl, program, sourceTexture, residualTexture, motionTexture, historyEnabled, context2d, rotator
       let sourceSize, historySize, targetUniform, settingsUniform, cpuLuma
