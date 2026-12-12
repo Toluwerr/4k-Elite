@@ -295,7 +295,7 @@
             Motion cleanup
             <input type="checkbox" id="motion" class="switch" aria-describedby="motionHelp" />
           </label>
-          <small id="motionHelp">Reduces flicker during export. Adds processing time.</small>
+          <small id="motionHelp">Reduces flicker and reconstructs detail during supported exports. Adds processing time.</small>
           <hr />
           <div class="row settings-heading">
             <h2>Export settings</h2>
@@ -455,6 +455,9 @@ precision highp sampler2D;
 uniform sampler2D source;
 uniform vec2 target;
 uniform vec3 settings;
+uniform sampler2D historyResidual;
+uniform sampler2D historyMotion;
+uniform bool historyEnabled;
 out vec4 color;
 float lum(vec3 p){return dot(p,vec3(.2126,.7152,.0722));}
 vec4 cubic(float x){
@@ -544,6 +547,22 @@ void main(){
   vec3 guided=directional(t,f,axis,base);
   base=mix(base,guided,directionalMix);
  }
+ if(historyEnabled && scale>1.05){
+  ivec2 tile=ivec2(floor(pos/8.));
+  ivec2 count=textureSize(historyMotion,0);
+  if(all(greaterThanEqual(tile,ivec2(0))) && all(lessThan(tile,count))){
+   vec3 motion=texelFetch(historyMotion,tile,0).rgb;
+   vec2 local=pos-vec2(tile)*8.;
+   vec2 margin=min(local,vec2(7.)-local);
+   float boundary=smoothstep(.5,1.5,min(margin.x,margin.y));
+   if(motion.z>.001 && boundary>.001){
+    vec2 p=pos+motion.xy;
+    float residual=texture(historyResidual,(p+.5)/size).r-128./255.;
+    float phase=max(min(f.x,1.-f.x),min(f.y,1.-f.y));
+    base+=clamp(residual,-.125,.125)*.75*motion.z*boundary*min(1.,phase*2.)*(1.-noise);
+   }
+  }
+ }
  vec3 result=mix(base,blur,noise*.74);
  float delta=lum(result)-lum(blur);
  float gain=smoothstep(.003,.028,abs(delta))*(1.-noise);
@@ -557,7 +576,7 @@ void main(){
  float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045;
  color=vec4(clamp(result,lo-limit,hi+limit),1.);
 }`
-      let gl, program, sourceTexture, context2d, rotator
+      let gl, program, sourceTexture, residualTexture, motionTexture, historyEnabled, context2d, rotator
       function renderer() {
         gl = frame.getContext('webgl2', {
           alpha: false,
@@ -589,6 +608,25 @@ void main(){
         gl.bindTexture(gl.TEXTURE_2D, sourceTexture)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.uniform1i(gl.getUniformLocation(program, 'source'), 0)
+        gl.uniform1i(gl.getUniformLocation(program, 'historyResidual'), 1)
+        gl.uniform1i(gl.getUniformLocation(program, 'historyMotion'), 2)
+        historyEnabled = gl.getUniformLocation(program, 'historyEnabled')
+        residualTexture = gl.createTexture()
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, residualTexture)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 0, 0, 255]))
+        motionTexture = gl.createTexture()
+        gl.activeTexture(gl.TEXTURE2)
+        gl.bindTexture(gl.TEXTURE_2D, motionTexture)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4))
+        gl.activeTexture(gl.TEXTURE0)
         gl.disable(gl.DITHER)
         $('engine').textContent = 'WebGL 2'
       }
@@ -753,10 +791,84 @@ void main(){
         return { vectors, weights, panX, panY, exact: minimum <= reach * 2 && width > 64 && height > 64 }
       }
 
-      function reconstruct(data, current, previous, width, height) {
+      function refineTile(current, old, w, h, x, y, u, v) {
+        if (x + u < 2 || y + v < 2 || x + u + 9 >= w || y + v + 9 >= h) return null
+        let dx = u, dy = v, initial = 0, final = 0
+        for (let iter = 0; iter < 3; iter++) {
+          let xx = 12, yy = 12, xy = 0, bx = 0, by = 0, cost = 0
+          for (let j = 1; j < 8; j += 2) for (let i = 1; i < 8; i += 2) {
+            const px = x + i + dx, py = y + j + dy
+            const ix = Math.floor(px), iy = Math.floor(py), fx = px - ix, fy = py - iy, k = iy * w + ix
+            const a = old[k], b = old[k + 1], c = old[k + w], d = old[k + w + 1]
+            const pred = (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy
+            const gx = (b - a) * (1 - fy) + (d - c) * fy, gy = (c - a) * (1 - fx) + (d - b) * fx
+            const e = current[(y + j) * w + x + i] - pred, weight = Math.min(1, 16 / Math.max(1, Math.abs(e)))
+            cost += Math.abs(e)
+            xx += weight * gx * gx
+            yy += weight * gy * gy
+            xy += weight * gx * gy
+            bx += weight * gx * e
+            by += weight * gy * e
+          }
+          if (!iter) initial = cost
+          final = cost
+          if (iter === 2) break
+          const det = xx * yy - xy * xy
+          if (det < 10000 || xx + yy < 1800) return null
+          dx = clamp(dx + clamp((yy * bx - xy * by) / det, -.5, .5), u - .85, u + .85)
+          dy = clamp(dy + clamp((xx * by - xy * bx) / det, -.5, .5), v - .85, v + .85)
+        }
+        const phase = Math.max(Math.abs(dx - round(dx)), Math.abs(dy - round(dy)))
+        if (initial < 12 || final > Math.min(initial * .83, 160) || phase < .09) return null
+        return [dx, dy, clamp((initial - final) / Math.max(24, initial), 0, 1) *
+          clamp((160 - final) / 100, 0, 1) * clamp(phase / .25, 0, 1)]
+      }
+
+      function cubicWeights(x) {
+        const y = 1 - x
+        return [-.5 * x * y * y, 1 - 2.5 * x * x + 1.5 * x * x * x,
+          1 - 2.5 * y * y + 1.5 * y * y * y, -.5 * y * x * x]
+      }
+
+      function temporalDetail(current, old, field, width, height) {
+        const columns = Math.floor(width / 8), rows = Math.floor(height / 8)
+        const motion = new Float32Array(columns * rows * 4)
+        const residual = new Uint8Array(width * height).fill(128)
+        let valid = 0
+        for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
+          const tile = row * columns + col, x = col * 8, y = row * 8
+          if (!field.weights[tile] || x < 3 || y < 3 || x + 10 >= width || y + 10 >= height) continue
+          const v = round(field.vectors[tile] / width), u = field.vectors[tile] - v * width
+          const shift = refineTile(current, old, width, height, x, y, u, v)
+          if (!shift) continue
+          const [dx, dy, confidence] = shift, ix = round(dx), iy = round(dy)
+          const fx = dx - ix, fy = dy - iy
+          const ox = Math.floor(-fx), oy = Math.floor(-fy)
+          const wx = cubicWeights(-fx - ox), wy = cubicWeights(-fy - oy)
+          const offset = iy * width + ix
+          if (x + ix < 0 || y + iy < 0 || x + ix + 8 > width || y + iy + 8 > height) continue
+          for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+            const p = (y + j) * width + x + i
+            const start = p + (oy - 1) * width + ox - 1
+            let prediction = 0
+            for (let k = 0; k < 4; k++) {
+              const q = start + k * width
+              prediction += wy[k] * (wx[0] * current[q] + wx[1] * current[q + 1] +
+                wx[2] * current[q + 2] + wx[3] * current[q + 3])
+            }
+            residual[p] = 128 + round(clamp(old[p + offset] - prediction, -32, 32))
+          }
+          motion.set([fx, fy, confidence, 0], tile * 4)
+          valid++
+        }
+        return valid ? { width, height, columns, rows, motion, residual } : null
+      }
+
+      function reconstruct(data, current, previous, width, height, detail = false) {
         const old = previous.y
         const field = motionField(current, old, width, height)
-        if (!field) return false
+        if (!field) return null
+        const reconstruction = detail ? temporalDetail(current, old, field, width, height) : null
         const { vectors, weights } = field
         let tile = 0
         const ref = previous.data
@@ -784,7 +896,7 @@ void main(){
             }
           }
         }
-        return true
+        return reconstruction
       }
 
       function softenBlocks(data, span, lines, step, pitch, amount) {
@@ -872,7 +984,7 @@ void main(){
         }
       }
 
-      function sourceProcessor(amount, temporal = false) {
+      function sourceProcessor(amount, temporal = false, detail = false) {
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false })
         let previous, scratch
@@ -892,14 +1004,15 @@ void main(){
             scratch ??= new Uint8ClampedArray(data.length)
             restoreCompression(image, amount, scratch)
           }
+          let reconstruction = null
           if (temporal) {
             const next = { time, data: data.slice(), y: luminance(data) }
             if (previous && time > previous.time && time - previous.time <= 125000)
-              reconstruct(data, next.y, previous, width, height)
+              reconstruction = reconstruct(data, next.y, previous, width, height, detail)
             previous = next
           }
           if (amount || temporal) ctx.putImageData(image, 0, 0)
-          return { canvas, image, time }
+          return { canvas, image, time, reconstruction }
         }
       }
 
@@ -1037,11 +1150,12 @@ void main(){
           yield* pictures(p)
           return
         }
-        const process = sourceProcessor(amount, temporal)
+        const process = sourceProcessor(amount, temporal, temporal && !p.smooth && !!gl && fullWidth > video.videoWidth && fullHeight > video.videoHeight)
         if (!p.smooth) {
           for await (const { src, time } of pictures(p)) {
             check()
-            yield { src: process(src, time).canvas, time }
+            const processed = process(src, time)
+            yield { src: processed.canvas, time, reconstruction: processed.reconstruction }
           }
           return
         }
@@ -1091,7 +1205,7 @@ void main(){
       }
 
       let restorePreview, previewStrength
-      function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100)) {
+      function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100), reconstruction = null) {
         const strength = $('compression').value / 100
         if (src === video && strength) {
           if (strength !== previewStrength) {
@@ -1112,6 +1226,20 @@ void main(){
         if (context2d) return cpuRender(src, ...controls)
         if (gl.isContextLost()) throw Error('Graphics context lost. Reload the page and try again.')
         gl.viewport(0, 0, frame.width, frame.height)
+        gl.uniform1i(historyEnabled, reconstruction ? 1 : 0)
+        if (reconstruction) {
+          const { width, height, columns, rows, motion, residual } = reconstruction
+          gl.activeTexture(gl.TEXTURE1)
+          gl.bindTexture(gl.TEXTURE_2D, residualTexture)
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, residual)
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+          gl.activeTexture(gl.TEXTURE2)
+          gl.bindTexture(gl.TEXTURE_2D, motionTexture)
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, columns, rows, 0, gl.RGBA, gl.FLOAT, motion)
+        }
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, sourceTexture)
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
         gl.uniform2f(gl.getUniformLocation(program, 'target'), frame.width, frame.height)
         gl.uniform3f(gl.getUniformLocation(program, 'settings'), ...controls)
@@ -2013,7 +2141,7 @@ void main(){
             lastUI = 0
           const started = performance.now()
           $('phase').textContent = '4K at ' + Number(p.fps.toFixed(3)) + ' fps'
-          for await (const { src, time } of exportFrames(p)) {
+          for await (const { src, time, reconstruction } of exportFrames(p)) {
             check()
             while (encoder.encodeQueueSize >= 3) {
               await sleep(5)
@@ -2021,7 +2149,7 @@ void main(){
               await drain()
             }
             await drain()
-            render(src)
+            render(src, undefined, reconstruction)
             const f = new VideoFrame(frame, {
               timestamp: time,
               duration: Math.min(round(1e6 / p.fps), p.duration - time),
