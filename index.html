@@ -1227,6 +1227,57 @@ void main(){
         }
       }
 
+      function refineOcclusion(a, b, width, height, motion, t, data) {
+        const { columns, rows, forward, backward } = motion
+        if (!forward || !backward) return
+        const stride = width * 4
+        const best = (motion.occlusionScores ??= new Float32Array(width * height)).fill(0)
+        const color = new Float32Array(3), other = new Float32Array(3)
+        function sample(src, x, y, out) {
+          if (x < 0 || y < 0 || x >= width - 1 || y >= height - 1) return false
+          const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy
+          const p = (iy * width + ix) * 4
+          for (let c = 0; c < 3; c++) {
+            const k = p + c
+            out[c] = (src[k] + (src[k + 4] - src[k]) * fx) * (1 - fy) +
+              (src[k + stride] + (src[k + stride + 4] - src[k + stride]) * fx) * fy
+          }
+          return true
+        }
+        function scatter(src, dest, field, reverse, fraction) {
+          for (let i = 0; i < columns * rows; i++) {
+            if (!field.weights[i]) continue
+            const v = round(field.vectors[i] / width), u = field.vectors[i] - v * width
+            if (!u && !v) continue
+            const ox = (i % columns) * 8, oy = Math.floor(i / columns) * 8
+            const cx = ox + 4 + u, cy = oy + 4 + v
+            if (cx < 0 || cy < 0 || cx >= columns * 8 || cy >= rows * 8) continue
+            const j = Math.floor(cy / 8) * columns + Math.floor(cx / 8)
+            const rv = round(reverse.vectors[j] / width), ru = reverse.vectors[j] - rv * width
+            if (!reverse.weights[j] || Math.abs(u + ru) + Math.abs(v + rv) > 2) continue
+            const x0 = Math.max(0, Math.ceil(ox + fraction * u - 1))
+            const y0 = Math.max(0, Math.ceil(oy + fraction * v - 1))
+            const x1 = Math.min(width, Math.ceil(ox + 8 + fraction * u + 1))
+            const y1 = Math.min(height, Math.ceil(oy + 8 + fraction * v + 1))
+            const confidence = Math.min(field.weights[i], reverse.weights[j])
+            for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+              const sx = x - fraction * u, sy = y - fraction * v
+              if (!sample(src, sx, sy, color) || !sample(dest, sx + u, sy + v, other)) continue
+              const error = Math.abs(color[0] - other[0]) + Math.abs(color[1] - other[1]) + Math.abs(color[2] - other[2])
+              if (error > 48) continue
+              const margin = Math.min(sx - ox, ox + 7 - sx, sy - oy, oy + 7 - sy)
+              const score = confidence * (1 - error / 64) * clamp((margin + 2) / 3, .1, 1)
+              const p = y * width + x
+              if (score <= best[p] || score < .08) continue
+              best[p] = score
+              for (let c = 0; c < 3; c++) data[p * 4 + c] = color[c] + (other[c] - color[c]) * fraction
+            }
+          }
+        }
+        scatter(a, b, forward, backward, t)
+        scatter(b, a, backward, forward, 1 - t)
+      }
+
       function pairMotion(left, right) {
         const { width, height } = left.image
         if (width !== right.image.width || height !== right.image.height || right.time <= left.time || right.time - left.time > 125000)
@@ -1285,7 +1336,7 @@ void main(){
           if (u || v) moving++
         }
         if (matched < dx.length * 0.32 || changed > matched * 0.35 || !moving) return null
-        return { dx, dy, usable, columns, rows }
+        return { dx, dy, usable, columns, rows, forward, backward }
       }
 
       function intermediate(left, right, motion, t, output) {
@@ -1362,6 +1413,7 @@ void main(){
             }
           }
         }
+        refineOcclusion(a, b, width, height, motion, t, data)
       }
 
       async function* exportFrames(p) {
