@@ -126,7 +126,8 @@
       .primary:not(:disabled):hover, a.primary:hover { background: #d6ffa0; }
       #save { margin-bottom: 8px; background: var(--raised); color: var(--fg); }
       #save:hover { background: #303236; }
-      #cancel { color: var(--fg); background: var(--raised); margin-top: 12px; }
+      #exportNow { margin-top: 12px; }
+      #cancel { color: var(--fg); background: var(--raised); margin-top: 8px; }
       #cancel:not(:disabled):hover { background: #303236; }
       #progress { height: 4px; background: #393b3e; border-radius: 4px; margin: 8px 0; overflow: hidden; }
       #progress div { background: var(--accent); width: 0; height: 100%; }
@@ -372,6 +373,7 @@
           </div>
           <div id="progress"><div></div></div>
           <div id="speed" class="muted"></div>
+          <button id="exportNow" class="primary" disabled>Export now</button>
           <button id="cancel" class="primary">Cancel export</button>
         </div>
       </aside>
@@ -2738,12 +2740,16 @@ void main(){
           this.pending = 0
           this.buffer = []
         }
-        async finish(prefix, type) {
+        async finish(prefix, type, patch = null) {
           await this.flush()
           if (this.stream) {
             if (prefix) await this.stream.write({ type: 'write', position: 0, data: prefix })
+            if (patch) await this.stream.write({ type: 'write', position: patch.position, data: patch.data })
             await this.stream.close()
-          } else return new Blob(prefix ? [prefix, ...this.parts] : this.parts, { type })
+          } else {
+            const blob = new Blob(prefix ? [prefix, ...this.parts] : this.parts, { type })
+            return patch ? new Blob([blob.slice(0, patch.position), patch.data, blob.slice(patch.position + patch.data.length)], { type }) : blob
+          }
         }
       }
       class MP4 {
@@ -2766,7 +2772,8 @@ void main(){
           if (!a) return
           while (this.index < a.samples.length) {
             const s = a.samples[this.index]
-            if ((s.time - a.skip) / a.scale + a.delay > time) break
+            const start = (s.time - a.skip) / a.scale + a.delay
+            if (start > time || start >= this.duration / 1e6) break
             const b = await this.read(s)
             this.sound.samples.push({ ...s, pos: this.out.size + (this.out.stream ? 0 : this.head) })
             await this.out.add(b)
@@ -2787,10 +2794,10 @@ void main(){
           await this.out.add(p.data)
         }
         async finish() {
-          await this.audioUntil(Infinity)
+          await this.audioUntil(this.duration / 1e6)
           if (!this.track.desc) throw Error('Missing H.264 configuration. Try WebM.')
           videoTiming(this.track.samples, this.duration)
-          const len = round(this.duration / 1000)
+          const len = Math.max(1, round(this.duration / 1000))
           const mv = full(
             'mvhd',
             0,
@@ -2812,7 +2819,7 @@ void main(){
             u64(this.out.size - (this.out.stream ? this.head : 0) + 16),
           )
           await this.out.add(
-            box('moov', mv, mp4Track(this.track, len), this.sound ? mp4Track(this.sound, len) : zero(0)),
+            box('moov', mv, mp4Track(this.track, len), this.sound?.samples.length && round((this.sound.delay || 0) * movieHz) < len ? mp4Track(this.sound, len) : zero(0)),
           )
           return this.out.finish(prefix, 'video/mp4')
         }
@@ -2864,15 +2871,15 @@ void main(){
           )
           await this.out.add(concat(u32(0x18538067), bytes(1, 255, 255, 255, 255, 255, 255, 255)))
           this.origin = this.out.size
-          await this.out.add(
-            group(
-              0x1549a966,
-              e(0x2ad7b1, 1000000),
-              e(0x4489, float(this.duration / 1000)),
-              e(0x4d80, '4K Elite'),
-              e(0x5741, '4K Elite'),
-            ),
+          const info = group(
+            0x1549a966,
+            e(0x2ad7b1, 1000000),
+            e(0x4d80, '4K Elite'),
+            e(0x5741, '4K Elite'),
+            e(0x4489, float(this.duration / 1000)),
           )
+          this.durationPosition = this.out.size + info.length - 8
+          await this.out.add(info)
           const v = group(
             0xae,
             e(0xd7, 1),
@@ -2936,7 +2943,7 @@ void main(){
           this.audioUntil(this.duration / 1000)
           await this.cluster()
           await this.out.add(group(0x1c53bb6b, ...this.cues))
-          return this.out.finish(null, 'video/webm')
+          return this.out.finish(null, 'video/webm', { position: this.durationPosition, data: float(this.duration / 1000) })
         }
       }
       function packet(chunk) {
@@ -3013,6 +3020,7 @@ void main(){
         plan,
         busy = false,
         cancelled = false,
+        finishEarly = false,
         revision = 0,
         planning = 0,
         zoom = false,
@@ -3056,7 +3064,8 @@ void main(){
           $('progress').firstElementChild.style.width = '0%'
           $('speed').textContent = ''
           $('cancel').disabled = false
-        }
+          $('exportNow').disabled = true
+        } else $('exportNow').disabled = true
       }
       function mediaEvent(name) {
         return new Promise((resolve, reject) => {
@@ -3265,6 +3274,12 @@ void main(){
           }
         }
       }
+      function partialDuration(p, index, lastTime) {
+        if (index >= p.count) return p.duration
+        const next = p.native ? p.schedule?.times[index] : round(index * 1e6 / p.fps)
+        return Math.min(p.duration, Math.max(lastTime + 1, next ?? lastTime + Math.max(1, round(1e6 / p.fps))))
+      }
+
       async function convert() {
         if (!plan || busy) return
         const p = plan,
@@ -3272,6 +3287,7 @@ void main(){
           filename = file.name.replace(/\.[^.]+$/, '') + '-4K.' + p.format
         let stream, encoder, failure, wake
         cancelled = false
+        finishEarly = false
         video.pause()
         previewSize(false)
         clearSave()
@@ -3328,13 +3344,16 @@ void main(){
           const temporalDetailMode = usesTemporalDetail(p)
           for await (const { src, time, reconstruction } of exportFrames(p)) {
             check()
+            if (finishEarly) break
             if (failure) throw failure
-            while (encoder.encodeQueueSize >= 3) {
+            while (encoder.encodeQueueSize >= 3 && !finishEarly) {
               await sleep(5)
               check()
               await drain()
             }
             await drain()
+            check()
+            if (finishEarly) break
             render(src, undefined, reconstruction, temporalDetailMode)
             if (!Number.isSafeInteger(time) || time < 0 || time >= p.duration || time <= lastTime)
               throw Error('Invalid source frame timestamp.')
@@ -3352,6 +3371,7 @@ void main(){
               f.close()
             }
             index++
+            if (index === 1) $('exportNow').disabled = false
             const now = performance.now()
             if (now - lastUI > 120 || index === p.count) {
               const done = Math.min(0.999, (time + 1e6 / p.fps) / p.duration),
@@ -3372,10 +3392,14 @@ void main(){
               lastUI = now
               await sleep(0)
             }
+            if (finishEarly) break
           }
           if (!index) throw Error('No frames were decoded.')
-          if (index !== p.count) throw Error('The source did not produce the expected frame count.')
-          $('phase').textContent = 'Finalizing file'
+          const partial = finishEarly && index < p.count
+          if (!partial && index !== p.count) throw Error('The source did not produce the expected frame count.')
+          if (partial) writer.duration = partialDuration(p, index, lastTime)
+          $('exportNow').disabled = true
+          $('phase').textContent = partial ? 'Finalizing partial export' : 'Finalizing file'
           await encoder.flush()
           await drain()
           check()
@@ -3384,10 +3408,10 @@ void main(){
           const blob = await writer.finish()
           if (blob) {
             $('save').href = URL.createObjectURL(blob)
-            $('save').download = filename
+            $('save').download = partial ? filename.replace(/\.[^.]+$/, '-partial.' + p.format) : filename
             $('save').hidden = false
           }
-          note((blob ? 'Ready' : 'Saved') + '  /  ' + index + ' frames  /  ' + formatSize(blob?.size || out.size))
+          note((partial ? (blob ? 'Partial export ready' : 'Partial export saved') : (blob ? 'Ready' : 'Saved')) + '  /  ' + index + ' frames  /  ' + formatSize(blob?.size || out.size))
         } catch (e) {
           if (stream) await stream.abort().catch(() => {})
           if (cancelled || e.name === 'AbortError') note('Export cancelled')
@@ -3749,8 +3773,15 @@ void main(){
       for (const id of ['rate', 'quality', 'format', 'sound', 'smooth']) $(id).onchange = choosePlan
       $('diskrow').hidden = !window.showSaveFilePicker
       $('start').onclick = convert
+      $('exportNow').onclick = () => {
+        if (!busy || $('exportNow').disabled || cancelled) return
+        finishEarly = true
+        $('exportNow').disabled = true
+        $('phase').textContent = 'Finalizing partial export'
+      }
       $('cancel').onclick = () => {
         cancelled = true
+        $('exportNow').disabled = true
         $('cancel').disabled = true
         $('phase').textContent = 'Cancelling'
       }
