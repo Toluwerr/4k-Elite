@@ -325,16 +325,16 @@
                 <option>25</option>
                 <option>30</option>
                 <option>50</option>
-                <option>60</option>
+                <option selected>60</option>
               </select>
               <i data-icon="down"></i>
             </span>
           </label>
           <label class="line" id="smoothRow" hidden>
             Frame interpolation
-            <input type="checkbox" id="smooth" class="switch" aria-describedby="smoothHelp" />
+            <input type="checkbox" id="smooth" checked class="switch" aria-describedby="smoothHelp" />
           </label>
-          <small id="smoothHelp" hidden>Estimates motion between frames during export.</small>
+          <small id="smoothHelp" hidden>Estimates motion between frames during export. The preview plays the source timing.</small>
           <label class="line">
             Quality
             <span class="select">
@@ -408,9 +408,9 @@
       </p>
       <p>
         Raise Compression cleanup for visible blocks or stepped gradients. Leave it at zero for clean footage.
-        Motion cleanup reduces flicker. For smoother movement, choose a frame rate above the detected source rate
-        and enable Frame interpolation. Both motion options run during export only. Fast movement can distort small
-        details, so use the source rate if you see artifacts.
+        Motion cleanup reduces flicker. Exports default to 60 fps, with interpolation enabled when a lower source
+        rate is detected. Both motion options run during export only; the preview does not show interpolated motion.
+        Unreliable motion is held rather than invented. Fast movement can distort details. Choose Source to preserve timing.
       </p>
       <p>
         Use a current desktop browser with WebCodecs. Input support depends on your browser. Standard MP4 tracks
@@ -2028,10 +2028,10 @@ void main(){
         }
         const source = {
           ...p,
-          native: !!tracks.vide,
+          native: !!tracks?.vide,
           fps: p.sourceRate,
-          schedule: tracks.vide ? presentationSchedule(tracks.vide, p.duration) : null,
-          count: tracks.vide ? presentationSchedule(tracks.vide, p.duration).times.length : constantFrameCount(p.duration, p.sourceRate),
+          schedule: tracks?.vide ? presentationSchedule(tracks.vide, p.duration) : null,
+          count: tracks?.vide ? presentationSchedule(tracks.vide, p.duration).times.length : constantFrameCount(p.duration, p.sourceRate),
         }
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d', { alpha: false })
@@ -2101,10 +2101,10 @@ void main(){
                   if (field) {
                     intermediate(left, right, field, t, image)
                     ctx.putImageData(image, 0, 0)
-                  } else ctx.putImageData(left.image, 0, 0)
+                  } else ctx.putImageData(t >= .999 ? right.image : left.image, 0, 0)
                   result = canvas
                 }
-                yield { src: result, time }
+                yield { src: result, time, motionKind: t <= .001 || t >= .999 ? 'source' : field ? 'estimated' : 'held' }
                 index++
               }
             }
@@ -2112,7 +2112,7 @@ void main(){
           }
           while (left && index < p.count) {
             check()
-            yield { src: left.canvas, time: timestamp() }
+            yield { src: left.canvas, time: timestamp(), motionKind: Math.abs(timestamp() - left.time) <= 1 ? 'source' : 'held' }
             index++
           }
         } finally {
@@ -3198,6 +3198,18 @@ void main(){
         }
       }
 
+      function frameRateMode(fps, selected, detected, interpolate) {
+        const known = Number.isFinite(detected) && detected > 0
+        const assumed = !known && selected && fps > 30.1
+        const sourceRate = known ? detected : assumed ? 30 : 0
+        const canSmooth = !!selected && sourceRate > 0 && fps > sourceRate + .1
+        return { sourceRate, canSmooth, smooth: canSmooth && interpolate, assumed: !!assumed }
+      }
+
+      function exportSpec(width, height, fps) {
+        return width + ' × ' + height + ' / ' + Number(fps.toFixed(3)) + ' fps'
+      }
+
       async function choosePlan() {
         if (!file || busy || view.hidden) return
         const id = ++planning
@@ -3210,11 +3222,12 @@ void main(){
             throw Error('4K export needs WebCodecs. Open this file in a current desktop browser.')
           const fps = rate(),
             native = !+$('rate').value && !!tracks?.vide
-          const sourceRate = tracks?.vide?.fps || tracks?.nominal || 0
-          const canSmooth = sourceRate > 0 && fps > sourceRate + 0.1 && !!+$('rate').value
+          const detected = tracks?.vide?.fps || tracks?.nominal || 0
+          const { sourceRate, canSmooth, smooth, assumed } = frameRateMode(fps, +$('rate').value, detected, $('smooth').checked)
           $('smoothRow').hidden = $('smoothHelp').hidden = !canSmooth
-          if (!canSmooth) $('smooth').checked = false
-          const smooth = canSmooth && $('smooth').checked
+          $('smoothHelp').textContent = assumed
+            ? 'Source rate unknown. Enable only for approximately 30 fps footage. Preview uses source timing.'
+            : 'Estimates motion during export. The preview plays the source timing.'
           const duration = round(
             (native
               ? Math.min(video.duration, tracks.vide.presentationDuration ?? ((tracks.vide.duration - tracks.vide.skip) / tracks.vide.scale + tracks.vide.delay))
@@ -3261,12 +3274,14 @@ void main(){
           plan = chosen
           $('start').disabled = false
           $('estimate').textContent =
-            (plan.format === 'mp4' ? 'MP4' : 'WebM') +
+            exportSpec(fullWidth, fullHeight, fps) + ' / ' +
+            (smooth ? 'Motion interpolation' : native ? 'Source timing' : detected && fps > detected + .1 ? 'Repeated frames possible' : 'Frame sampling') +
+            ' / ' + (plan.format === 'mp4' ? 'MP4' : 'WebM') +
             '  /  ' +
             (bitrate / 1e6).toFixed(0) +
             ' Mbps  /  ~' +
             formatSize((bitrate * duration) / 8e6)
-          if (!native && !tracks?.nominal && !+$('rate').value) note('Source rate unknown. Using 30 fps.')
+          if (!detected) note(smooth ? 'Interpolation assumes 30 fps source.' : 'Source rate unknown. Output timing is fixed; unique frames are not guaranteed.')
         } catch (e) {
           if (id === planning) {
             note(e.message, true)
@@ -3340,9 +3355,10 @@ void main(){
             lastKey = -Infinity,
             lastUI = 0
           const started = performance.now()
-          $('phase').textContent = '4K at ' + Number(p.fps.toFixed(3)) + ' fps'
+          $('phase').textContent = exportSpec(fullWidth, fullHeight, p.fps)
           const temporalDetailMode = usesTemporalDetail(p)
-          for await (const { src, time, reconstruction } of exportFrames(p)) {
+          let estimated = 0, held = 0
+          for await (const { src, time, reconstruction, motionKind } of exportFrames(p)) {
             check()
             if (finishEarly) break
             if (failure) throw failure
@@ -3371,6 +3387,8 @@ void main(){
               f.close()
             }
             index++
+            if (motionKind === 'estimated') estimated++
+            else if (motionKind === 'held') held++
             if (index === 1) $('exportNow').disabled = false
             const now = performance.now()
             if (now - lastUI > 120 || index === p.count) {
@@ -3411,7 +3429,10 @@ void main(){
             $('save').download = partial ? filename.replace(/\.[^.]+$/, '-partial.' + p.format) : filename
             $('save').hidden = false
           }
-          note((partial ? (blob ? 'Partial export ready' : 'Partial export saved') : (blob ? 'Ready' : 'Saved')) + '  /  ' + index + ' frames  /  ' + formatSize(blob?.size || out.size))
+          note((partial ? (blob ? 'Partial export ready' : 'Partial export saved') : (blob ? 'Ready' : 'Saved')) +
+            ' / ' + exportSpec(fullWidth, fullHeight, p.native ? index * 1e6 / writer.duration : p.fps) +
+            ' / ' + index + ' frames' + (p.smooth ? ' / ' + estimated + ' motion-estimated, ' + held + ' held' : '') +
+            ' / ' + formatSize(blob?.size || out.size))
         } catch (e) {
           if (stream) await stream.abort().catch(() => {})
           if (cancelled || e.name === 'AbortError') note('Export cancelled')
@@ -3569,7 +3590,7 @@ void main(){
           $('tune').disabled = $('play').disabled = $('seek').disabled = false
           $('sound').disabled = tracks?.silent === true || (!!tracks?.vide && !tracks.soun && !tracks.otherSound)
           $('sound').checked = !$('sound').disabled
-          $('smooth').checked = false
+          $('smooth').checked = !!(tracks?.vide?.fps || tracks?.nominal)
           $('rate').options[0].textContent = tracks?.vide
             ? 'Source (' + Number(tracks.vide.fps.toFixed(3)) + ')'
             : tracks?.nominal
