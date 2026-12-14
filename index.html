@@ -1009,7 +1009,7 @@ void main(){
             }
           }
         }
-        let accepted = 0,
+        let accepted = 0, localMismatch = false,
           tile = 0
         for (let y = 0; y + 8 <= height; y += 8) {
           for (let x = 0; x + 8 <= width; x += 8, tile++) {
@@ -1044,7 +1044,7 @@ void main(){
                   for (let u = -step; u <= step; u += step) if (u || v) test(a + u, b + v)
               }
             }
-            if (wide && best > 24 && width >= 32 && height >= 32 && minimum > reach * 2) {
+            if (wide && best > 24 && width >= 32 && height >= 32 && (minimum > reach * 2 || dx !== panX || dy !== panY || best > 80)) {
               pyramid ??= pyramidGuide(current, old, width, height)
               const guide = pyramid(x, y)
               if (guide) {
@@ -1052,7 +1052,10 @@ void main(){
                 for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) test(a + u, b + v)
               }
             }
-            if (minimum <= reach * 2 && (dx !== panX || dy !== panY)) continue
+            if (minimum <= reach * 2 && (dx !== panX || dy !== panY)) {
+              if (!wide) continue
+              localMismatch = true
+            }
             const shift = dy * width + dx
             let error = 0
             for (let row = 0; row < 8; row++) {
@@ -1066,7 +1069,7 @@ void main(){
           }
         }
         if (!tiles || accepted < tiles * 0.24) return false
-        return { vectors, weights, panX, panY, exact: minimum <= reach * 2 && width > 64 && height > 64 }
+        return { vectors, weights, panX, panY, exact: !localMismatch && minimum <= reach * 2 && width > 64 && height > 64 }
       }
 
       function refineTile(current, old, w, h, x, y, u, v) {
