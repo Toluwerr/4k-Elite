@@ -87,6 +87,11 @@
       #mask { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
       #split { appearance: none; opacity: 0; cursor: ew-resize; margin: 0; touch-action: none; }
       .zoomed #split { width: 38px; left: calc(var(--pos) - 19px); }
+      #inspection { position: absolute; pointer-events: none; background: #111; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1px #fff5, 0 3px 16px #0008; }
+      #inspection::after { content: ''; position: absolute; inset: 0 auto 0 50%; width: 1px; background: #fff9; }
+      #lens { display: block; width: 100%; height: 100%; }
+      #inspection span { position: absolute; top: 5px; left: 5px; font-size: 11px; color: white; background: #101113ce; border-radius: 4px; padding: 3px 6px; }
+      #inspection span:last-child { left: calc(50% + 5px); }
       #divider { position: absolute; top: 0; bottom: 0; left: var(--pos); background: #fff; width: 1px; pointer-events: none; box-shadow: 0 0 3px #0009; }
       #divider span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #fff; color: #111; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; }
       #view:has(#split:focus-visible) #divider span { outline: 2px solid var(--accent); }
@@ -235,6 +240,10 @@
               <div id="divider">
                 <span><i data-icon="arrows"></i></span>
               </div>
+              <div id="inspection" aria-hidden="true" hidden>
+                <canvas id="lens"></canvas>
+                <span>Source</span><span>4K</span>
+              </div>
             </div>
           </div>
         </div>
@@ -273,14 +282,14 @@
               Edge definition
               <output for="edge"></output>
             </span>
-            <input id="edge" type="range" value="30" />
+            <input id="edge" type="range" value="56" />
           </label>
           <label class="tune">
             <span class="row">
               Fine detail
               <output for="detail"></output>
             </span>
-            <input id="detail" type="range" value="60" />
+            <input id="detail" type="range" value="68" />
           </label>
           <label class="tune">
             <span class="row">
@@ -398,7 +407,7 @@
         </button>
       </div>
       <p>
-        Drag the divider to compare the source on the left with the enhanced image on the right. Pause for full 4K or use 1:1 to inspect output pixels
+        Drag the divider to compare the source on the left with the enhanced image on the right. Pause and drag over a detail to see matching close-ups. Use 1:1 to inspect output pixels
         and drag the picture to pan. The camera saves a full-resolution PNG.
       </p>
       <p>
@@ -618,14 +627,36 @@ void main(){
  layer8+=w.z*vec4(0.658686,0.193283,-0.000000,0.000000);
  layer8+=w.w*vec4(0.607170,0.859159,-0.000000,-0.000000);
  residual+=dot(max(layer8,vec4(0)),vec4(-0.291582,0.246928,-0.000000,-0.000000));
- float level=clamp(settings.x+settings.y,0.,1.);
+ float level=clamp(settings.x+settings.y,0.,.89);
  mixWeight=smoothstep(1.,1.55,scale)*smoothstep(.014,.07,extent)*(1.-noise)*(1.-historyInfluence)*chromaGuard;
  learned=clamp(residual*norm*.2,-.16,.16)*min(1.22,level*1.12+.16*settings.x);
 #endif
- result+=mix(sharpen,learned+.12*sharpen,mixWeight);
+ result+=mix(sharpen,learned+.11*sharpen,mixWeight);
  float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045+.035*extent*mixWeight;
  result=clamp(clamp(result,lo-limit,hi+limit),0.,1.);
- color=vec4(result,1.);
+ vec2 uv=(pos+.5)/size;
+ vec2 stepUV=vec2(2.75)/size;
+ vec3 surround=.25*(texture(source,uv+stepUV).rgb+texture(source,uv-stepUV).rgb+
+                    texture(source,uv+vec2(stepUV.x,-stepUV.y)).rgb+texture(source,uv+vec2(-stepUV.x,stepUV.y)).rgb);
+ float fine=y-lum(blur);
+ float mid=lum(blur)-lum(surround);
+ float reliable=smoothstep(.014,.115,extent+.2*sqrt(energy));
+ float clean=(1.-noise)*(1.-.75*settings.z*(1.-structure));
+ float textureBoost=fine*settings.y*.62*smoothstep(.003,.026,abs(fine));
+ float contrast=mid*settings.x*.44*(1.-smoothstep(.10,.38,abs(mid)));
+ float alignment=smoothstep(.16,.78,coherence);
+ float crisp=smoothstep(.18,.66,extent)*(.55+.45*alignment);
+ float alreadySharp=smoothstep(.04,.145,roughness);
+ float protection=(1.-.81*crisp)*(1.-.67*alreadySharp);
+ float sharpening=(textureBoost+contrast)*clean*reliable*protection;
+
+ float cap=min(.054,extent*.21)*(.45+.55*trust);
+ float highBound=max(0.,top-y)*.63+.012;
+ float lowBound=max(0.,y-bottom)*.63+.012;
+ float change=clamp(sharpening,-min(lowBound,cap),min(highBound,cap));
+ float headroom=change>0.?1.-max(result.r,max(result.g,result.b)):min(result.r,min(result.g,result.b));
+ result+=change*smoothstep(0.,.095,headroom);
+ color=vec4(clamp(result,0.,1.),1.);
 }`
       let gl, program, sourceTexture, residualTexture, motionTexture, historyEnabled, context2d, rotator
       let sourceSize, historySize, targetUniform, settingsUniform, cpuLuma
@@ -690,8 +721,10 @@ void main(){
         gl.useProgram(program)
         sourceTexture = gl.createTexture()
         gl.bindTexture(gl.TEXTURE_2D, sourceTexture)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
         gl.uniform1i(gl.getUniformLocation(program, 'source'), 0)
         gl.uniform1i(gl.getUniformLocation(program, 'historyResidual'), 1)
         gl.uniform1i(gl.getUniformLocation(program, 'historyMotion'), 2)
@@ -760,7 +793,8 @@ void main(){
               -10,
               10,
             )
-            const change = clamp(detailChange + edgeChange, low - m - 10, high - m + 10)
+            const contrastBoost = clamp(diff * detail * .7, -9, 9) * clamp((range - 4) / 26, 0, 1) * (1 - noise * .7)
+            const change = clamp(detailChange + edgeChange + contrastBoost, low - m - 7, high - m + 7)
             for (let j = i * 4; j < i * 4 + 3; j++) pixels[j] += change
           }
         c.putImageData(img, 0, 0)
@@ -1431,6 +1465,21 @@ void main(){
         const bottom = Math.min(height - 2, height - 2 - iy, height - 2 - jy)
         data.set(t < .5 ? a : b)
         if (right <= left || bottom <= top) return
+        for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+          if (y>=top && y<bottom && x===left) {
+            x=right-1
+            continue
+          }
+          const validA = x+ax>=0 && x+ax<width && y+ay>=0 && y+ay<height
+          const validB = x+bx>=0 && x+bx<width && y+by>=0 && y+by<height
+          if (!validA && !validB) continue
+          const useA = validA && (!validB || t<.5)
+          const src = useA ? a : b
+          const u = clamp(round(x+(useA ? ax : bx)),0,width-1)
+          const v = clamp(round(y+(useA ? ay : by)),0,height-1)
+          const dst=(y*width+x)*4, pos=(v*width+u)*4
+          for (let c=0;c<3;c++) data[dst+c]=src[pos+c]
+        }
         const count = (right - left) * 3
         function horizontal(src, shift, weights) {
           const rows = Array.from({ length: 4 }, () => new Float64Array(count))
@@ -1491,9 +1540,16 @@ void main(){
  ivec2 p=ivec2(int(gl_FragCoord.x),size.y-1-int(gl_FragCoord.y));
  vec2 a=-fraction*displacement,b=(1.-fraction)*displacement;
  ivec2 ia=p+ivec2(floor(a)),ib=p+ivec2(floor(b));
- if(any(lessThan(min(ia,ib),ivec2(1)))||any(greaterThanEqual(max(ia,ib),size-ivec2(2)))||
-    any(lessThan(p,ivec2(1)))||any(greaterThanEqual(p,size-ivec2(2)))){
-  color=vec4(fraction<.5?texelFetch(firstFrame,p,0).rgb:texelFetch(lastFrame,p,0).rgb,1.);
+ if(any(lessThan(min(ia,ib),ivec2(1)))||any(greaterThanEqual(max(ia,ib),size-ivec2(2)))){
+  vec2 first=vec2(p)+a,last=vec2(p)+b;
+  bool validA=all(greaterThanEqual(first,vec2(0.)))&&all(lessThan(first,vec2(size)));
+  bool validB=all(greaterThanEqual(last,vec2(0.)))&&all(lessThan(last,vec2(size)));
+  if(!validA&&!validB){
+   color=vec4(fraction<.5?texelFetch(firstFrame,p,0).rgb:texelFetch(lastFrame,p,0).rgb,1.);
+   return;
+  }
+  ivec2 x=clamp(ivec2(floor(first+.5)),ivec2(0),size-1),y=clamp(ivec2(floor(last+.5)),ivec2(0),size-1);
+  color=vec4(validA&&(!validB||fraction<.5)?texelFetch(firstFrame,x,0).rgb:texelFetch(lastFrame,y,0).rgb,1.);
   return;
  }
  color=vec4(mix(sampleCubic(firstFrame,ia,fract(a)),sampleCubic(lastFrame,ib,fract(b)),fraction),1.);
@@ -1607,55 +1663,57 @@ void main(){
         }
       }
 
-      function refineOcclusion(a, b, width, height, motion, t, data) {
-        const { columns, rows, forward, backward } = motion
-        if (!forward || !backward) return
-        const stride = width * 4
-        const best = (motion.occlusionScores ??= new Uint8Array(width * height)).fill(0)
-        const color = new Float32Array(3), other = new Float32Array(3)
-        function sample(src, x, y, out) {
-          if (x < 0 || y < 0 || x >= width - 1 || y >= height - 1) return false
-          const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy
-          const p = (iy * width + ix) * 4
-          for (let c = 0; c < 3; c++) {
-            const k = p + c
-            out[c] = (src[k] + (src[k + 4] - src[k]) * fx) * (1 - fy) +
-              (src[k + stride] + (src[k + stride + 4] - src[k + stride]) * fx) * fy
-          }
-          return true
+      function blendFlow(a, b, w, h, motion, t, out) {
+        const { dx, dy, usable, columns, weights } = motion
+        const near = t < .5 ? a : b
+        const stride = 4*w
+        out.set(near)
+        const confidence = (motion.confidence ??= new Uint16Array(w*h)).fill(0)
+        function sample(src, p, fx, fy) {
+          return (src[p]+(src[p+4]-src[p])*fx)*(1-fy)+(src[p+stride]+(src[p+stride+4]-src[p+stride])*fx)*fy
         }
-        function scatter(src, dest, field, reverse, fraction) {
-          for (let i = 0; i < columns * rows; i++) {
-            if (!field.weights[i]) continue
-            const v = round(field.vectors[i] / width), u = field.vectors[i] - v * width
-            if (!u && !v) continue
-            const ox = (i % columns) * 8, oy = Math.floor(i / columns) * 8
-            const cx = ox + 4 + u, cy = oy + 4 + v
-            if (cx < 0 || cy < 0 || cx >= columns * 8 || cy >= rows * 8) continue
-            const j = Math.floor(cy / 8) * columns + Math.floor(cx / 8)
-            const rv = round(reverse.vectors[j] / width), ru = reverse.vectors[j] - rv * width
-            if (!reverse.weights[j] || Math.abs(u + ru) + Math.abs(v + rv) > 2) continue
-            const x0 = Math.max(0, Math.ceil(ox + fraction * u - 1))
-            const y0 = Math.max(0, Math.ceil(oy + fraction * v - 1))
-            const x1 = Math.min(width, Math.ceil(ox + 8 + fraction * u + 1))
-            const y1 = Math.min(height, Math.ceil(oy + 8 + fraction * v + 1))
-            const confidence = Math.min(field.weights[i], reverse.weights[j])
-            for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-              const sx = x - fraction * u, sy = y - fraction * v
-              if (!sample(src, sx, sy, color) || !sample(dest, sx + u, sy + v, other)) continue
-              const error = Math.abs(color[0] - other[0]) + Math.abs(color[1] - other[1]) + Math.abs(color[2] - other[2])
-              if (error > 48) continue
-              const margin = Math.min(sx - ox, ox + 7 - sx, sy - oy, oy + 7 - sy)
-              const score = confidence * (1 - error / 64) * clamp((margin + 2) / 3, .1, 1)
-              const p = y * width + x
-              if (score * 255 <= best[p] || score < .08) continue
-              best[p] = round(score * 255)
-              for (let c = 0; c < 3; c++) data[p * 4 + c] = color[c] + (other[c] - color[c]) * fraction
+        for (let i=0;i<dx.length;i++) {
+          if (!usable[i] || (!dx[i] && !dy[i])) continue
+          const u=dx[i], v=dy[i]
+          const cx=(i%columns)*8+3.5+t*u, cy=Math.floor(i/columns)*8+3.5+t*v
+          const ax=Math.floor(-t*u), ay=Math.floor(-t*v)
+          const bx=Math.floor((1-t)*u), by=Math.floor((1-t)*v)
+          const af=-t*u-ax, ag=-t*v-ay, bf=(1-t)*u-bx, bg=(1-t)*v-by
+          const da=(ay*w+ax)*4, db=(by*w+bx)*4
+          const radius=11
+          const left=Math.max(Math.ceil(cx-radius),-ax,-bx,0), right=Math.min(Math.ceil(cx+radius),w-1-ax,w-1-bx,w)
+          const top=Math.max(Math.ceil(cy-radius),-ay,-by,0), bottom=Math.min(Math.ceil(cy+radius),h-1-ay,h-1-by,h)
+          for (let y=top;y<bottom;y++) {
+            const vertical=1-((y-cy)/radius)**2
+            for (let x=left;x<right;x++) {
+              const falloff=vertical-((x-cx)/radius)**2
+              if (falloff <= 0) continue
+              const j=y*w+x, index=j*4, p=index+da, q=index+db
+              const red=sample(a,p,af,ag), red2=sample(b,q,bf,bg)
+              const green=sample(a,p+1,af,ag), green2=sample(b,q+1,bf,bg)
+              const blue=sample(a,p+2,af,ag), blue2=sample(b,q+2,bf,bg)
+              const delta=Math.abs(red-red2)+Math.abs(green-green2)+Math.abs(blue-blue2)
+              const still=Math.abs(a[index]-b[index])+Math.abs(a[index+1]-b[index+1])+Math.abs(a[index+2]-b[index+2])
+              if (delta > 120 || delta > 12+still*1.4) continue
+              const quality=1/(1+delta*delta/1024)
+              const score=round(3000*weights[i]*falloff*falloff*quality)
+              if (!score) continue
+              const total=score+confidence[j], fraction=score/total
+              confidence[j]=Math.min(total,65535)
+              out[index]+=fraction*(red+(red2-red)*t-out[index])
+              out[index+1]+=fraction*(green+(green2-green)*t-out[index+1])
+              out[index+2]+=fraction*(blue+(blue2-blue)*t-out[index+2])
             }
           }
         }
-        scatter(a, b, forward, backward, t)
-        scatter(b, a, backward, forward, 1 - t)
+        for (let j=0;j<confidence.length;j++) {
+          if (!confidence[j]) continue
+          const p=j*4
+          const still=Math.abs(a[p]-b[p])+Math.abs(a[p+1]-b[p+1])+Math.abs(a[p+2]-b[p+2])
+          const alpha=Math.min(1,confidence[j]/(still<10?2200:430))
+          if (alpha>=1) continue
+          for (let k=p;k<p+3;k++) out[k]=near[k]+(out[k]-near[k])*alpha
+        }
       }
 
       function localTranslation(a, b, width, height) {
@@ -1773,6 +1831,290 @@ void main(){
         }
       }
 
+      function translationLayers(a, b, w, h) {
+        const area = w * h
+        const step = Math.max(1, Math.floor(Math.sqrt(area / 70000)))
+        const changes = []
+        let samples = 0
+        for (let y = 2; y < h - 2; y += step) for (let x = 2; x < w - 2; x += step) {
+          const i = y * w + x
+          if (Math.abs(a[i] - b[i]) > 18) changes.push(i)
+          samples++
+        }
+        if (changes.length < 22 || changes.length > samples * .5) return null
+        const slots = new Int32Array(65536).fill(-1), links = new Int32Array(area)
+        function key(src, i) {
+          return ((src[i - 2] >> 4) << 12) | ((src[i + 2] >> 4) << 8) |
+            (src[i - 2*w] & 240) | (src[i + 2*w] >> 4)
+        }
+        for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+          const i = y * w + x
+          if (Math.abs(a[i] - b[i]) < 8) continue
+          const code = key(b, i)
+          links[i] = slots[code]
+          slots[code] = i
+        }
+        const votes = new Map(), reach = Math.min(240, Math.floor(w * .35))
+        const offsets = [-w-1,-w+1,w-1,w+1,-2,2,-2*w,2*w]
+        const hop = Math.max(1, Math.floor(changes.length / 4500))
+        let count = 0
+        for (let n = 0; n < changes.length; n += hop) {
+          const i = changes[n]
+          if (Math.abs(a[i+2] - a[i-2]) + Math.abs(a[i+2*w] - a[i-2*w]) < 18) continue
+          let best = 84, second = 84, winner = -1, checks = 0
+          for (let j = slots[key(a, i)]; j >= 0 && checks++ < 40; j = links[j]) {
+            if (Math.abs(i % w - j % w) > reach || Math.abs(i - j) > reach * w) continue
+            let cost = Math.abs(a[i] - b[j])
+            for (let k = 0; k < 8 && cost < second; k++) cost += Math.abs(a[i+offsets[k]] - b[j+offsets[k]])
+            if (cost < best) {
+              second = best
+              best = cost
+              winner = j
+            } else second = Math.min(second, cost)
+          }
+          if (winner < 0 || second < best + 8) continue
+          const d = winner - i
+          votes.set(d, (votes.get(d) || 0) + 1)
+          count++
+        }
+        const sorted = [...votes].sort((a, b) => b[1] - a[1])
+        if (!count) return null
+        const peak = sorted[0][1], next = sorted[1]?.[1] || 0
+        const isolated = peak > 2.6*next && peak >= Math.max(15,count*.018)
+        if (!isolated && peak < Math.max(10,count*.06)) return null
+        const layers = []
+        for (const [d, support] of sorted.slice(0, 4)) {
+          if (support < Math.max(8, count * .006)) break
+          if (support < count*.024 && Math.abs(d-round(d/w)*w)+Math.abs(round(d/w)) < 48) continue
+          const dy = round(d / w), dx = d - dy*w
+          if (layers.some(layer => Math.hypot(dx-layer.dx,dy-layer.dy) < 3)) continue
+          if (dx || dy) layers.push({ dx, dy, d })
+        }
+        if (!layers.length) return null
+        let explained = 0
+        for (const i of changes) {
+          const x = i % w
+          for (const { dx, d } of layers) {
+            if ((x+dx >= 0 && x+dx < w && Math.abs(a[i] - b[i+d]) < 14) ||
+                (x-dx >= 0 && x-dx < w && Math.abs(a[i-d] - b[i]) < 14)) {
+              explained++
+              break
+            }
+          }
+        }
+        const wide = isolated && layers.length === 1 && Math.hypot(layers[0].dx,layers[0].dy) > 48
+        return explained > changes.length * (wide ? .74 : .83) ? layers : null
+      }
+
+      function layerFrame(a, b, w, h, motion, t, out) {
+        const n = w*h, layers = motion.layers
+        if (!motion.mask) {
+          const mask = motion.mask = new Uint8Array(n)
+          const occupied = motion.occupied = new Uint8Array(n)
+          const quality = new Uint8Array(n)
+          const diff = (p,q) => Math.abs(a[p] - b[q]) + Math.abs(a[p+1] - b[q+1]) + Math.abs(a[p+2] - b[q+2])
+          for (let k = 0; k < layers.length; k++) {
+            const {dx,dy,d} = layers[k]
+            const left = Math.max(1,1-dx), right = Math.min(w-1,w-1-dx)
+            const top = Math.max(1,1-dy), bottom = Math.min(h-1,h-1-dy)
+            for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+              const i = y*w+x, p = 4*i, q = 4*(i+d)
+              const error = diff(p,q)
+              if (error > 66) continue
+              const start = diff(p,p), finish = diff(q,q)
+              const evidence = Math.max(start,finish)
+              if (Math.min(start,finish)<error+5 && evidence>50 && error>2) continue
+              if (evidence < 15 || evidence < error + 6) continue
+              const cost = diff(p-4,q-4)+diff(p+4,q+4)+diff(p-4*w,q-4*w)+diff(p+4*w,q+4*w)
+              const score = 230 - error*2 - .32*cost + Math.min(25,evidence*.2)
+              if (score <= quality[i] || score < 32) continue
+              quality[i] = score
+              mask[i] = k+1
+            }
+          }
+          for (let i = w+1; i < n-w-1; i++) {
+            const k = mask[i-1] || mask[i-w] || mask[i+1] || mask[i+w]
+            if (!k) { mask[i] = 0; continue }
+            const votes = (mask[i-1] === k) + (mask[i+1] === k) + (mask[i-w] === k) + (mask[i+w] === k)
+            if (votes >= 3 && !mask[i] && diff(i*4,(i+layers[k-1].d)*4) < 70) mask[i] = k
+            if (mask[i] && mask[i] !== mask[i-1] && mask[i] !== mask[i+1] && mask[i] !== mask[i-w] && mask[i] !== mask[i+w]) mask[i] = 0
+          }
+          for (let i = 0; i < n; i++) if (mask[i]) occupied[i+layers[mask[i]-1].d] = mask[i]
+        }
+        const mask = motion.mask, occupied = motion.occupied
+        const nearest = t < .5 ? a : b
+        out.set(nearest)
+        for (let i = 0; i < n; i++) {
+          const p = i*4
+          if (!mask[i] && !occupied[i] && Math.abs(a[p]-b[p])+Math.abs(a[p+1]-b[p+1])+Math.abs(a[p+2]-b[p+2])<24) continue
+          let first=mask[i]?3:0, second=occupied[i]?3:0
+          if (i>2*w+2 && i<n-2*w-2 && first*second===0) {
+            for (let v=-2; v<=2; v++) for (let u=-2; u<=2; u++) {
+              const j=i+v*w+u
+              if (mask[j]) first++
+              if (occupied[j]) second++
+            }
+          }
+          const bg = first>second ? b : second>first ? a : nearest
+          out[p] = bg[p]
+          out[p+1] = bg[p+1]
+          out[p+2] = bg[p+2]
+        }
+        for (let k = 0; k < layers.length; k++) {
+          const { dx, dy, d } = layers[k]
+          const u = Math.floor(dx*t), v = Math.floor(dy*t)
+          const fx = dx*t-u, fy = dy*t-v
+          const weights = [(1-fx)*(1-fy), fx*(1-fy), (1-fx)*fy, fx*fy]
+          const offsets = [0,-1,-w,-w-1]
+          for (let y = Math.max(v,0); y < Math.min(h,h+v); y++) {
+            for (let x = Math.max(u,0); x < Math.min(w,w+u); x++) {
+              const i = (y-v)*w+x-u
+              if (mask[i] !== k+1 && mask[i-1] !== k+1 && mask[i-w] !== k+1 && mask[i-w-1] !== k+1) continue
+              const pixel = (y*w+x)*4
+              let alpha = 0, red = 0, green = 0, blue = 0
+              for (let j = 0; j < 4; j++) {
+                const l = i+offsets[j], weight = weights[j]
+                if (mask[l] !== k+1 || !weight) continue
+                const p = l*4, q = (l+d)*4
+                alpha += weight
+                red += weight*(a[p]+(b[q]-a[p])*t)
+                green += weight*(a[p+1]+(b[q+1]-a[p+1])*t)
+                blue += weight*(a[p+2]+(b[q+2]-a[p+2])*t)
+              }
+              out[pixel] = red+(1-alpha)*out[pixel]
+              out[pixel+1] = green+(1-alpha)*out[pixel+1]
+              out[pixel+2] = blue+(1-alpha)*out[pixel+2]
+            }
+          }
+        }
+      }
+
+      function cameraMotion(a, b, width, height, field, local = false) {
+        const cols = Math.floor(width / 8), points = []
+        const gap = Math.max(1, Math.floor(field.weights.length/3200))
+        for (let j = 0; j < field.weights.length; j += gap) {
+          if (!field.weights[j]) continue
+          const x = 8*(j % cols), y = 8*Math.floor(j/cols), p = (y+4)*width+x+4
+          if (Math.abs(a[p+2]-a[p-2])+Math.abs(a[p+2*width]-a[p-2*width]) < 10) continue
+          const v = round(field.vectors[j]/width), u = field.vectors[j]-v*width
+          if (local && ((!u && !v) || Math.abs(a[p]-b[p]) < 8)) continue
+          const fine = refineTile(a,b,width,height,x,y,u,v)
+          points.push([x+4-width*.5,y+4-height*.5,fine ? fine[0] : u,fine ? fine[1] : v])
+        }
+        if (points.length < (local ? 16 : 32)) return null
+        let tx = 0, ty = 0, z = 0, r = 0
+        for (const limit of [Infinity,4,1.8,.95,.7]) {
+          let sx=0, sy=0, su=0, sv=0, sz=0, sr=0, area=0, count=0
+          for (const [x,y,u,v] of points) {
+            const dx = u-tx-z*x+r*y, dy = v-ty-z*y-r*x
+            if (dx*dx+dy*dy > limit*limit) continue
+            sx+=x
+            sy+=y
+            su+=u
+            sv+=v
+            sz+=x*u+y*v
+            sr+=x*v-y*u
+            area+=x*x+y*y
+            count++
+          }
+          if (count < points.length*(local ? .45 : .52)) return null
+          const energy = area-(sx*sx+sy*sy)/count
+          if (energy < 1) return null
+          z = (sz-(sx*su+sy*sv)/count)/energy
+          r = (sr-(sx*sv-sy*su)/count)/energy
+          tx = (su-z*sx+r*sy)/count
+          ty = (sv-z*sy-r*sx)/count
+        }
+        if (Math.abs(tx)+Math.abs(ty)+(Math.abs(z)+Math.abs(r))*width < .45) return null
+        if (local) {
+          if (Math.abs(r)+Math.abs(z)<.01 || Math.hypot(r,z)>.35) return null
+          let x0=width, y0=height, x1=-width, y1=-height
+          for (const [x,y,u,v] of points) {
+            if (Math.hypot(u-tx-z*x+r*y,v-ty-z*y-r*x)>1.4) continue
+            x0=Math.min(x0,x,x+u)
+            y0=Math.min(y0,y,y+v)
+            x1=Math.max(x1,x,x+u)
+            y1=Math.max(y1,y,y+v)
+          }
+          if (x1-x0<20 || y1-y0<20) return null
+          local={left:Math.max(0,Math.floor(width*.5+x0-24)),right:Math.min(width,Math.ceil(width*.5+x1+24)),
+                 top:Math.max(0,Math.floor(height*.5+y0-24)),bottom:Math.min(height,Math.ceil(height*.5+y1+24))}
+        }
+        let residual=0, base=0, bad=0, total=0
+        const stride = Math.max(2, Math.floor(Math.sqrt(width*height/5000)))
+        for (let y=1; y<height-1; y+=stride) for (let x=1; x<width-1; x+=stride) {
+          if (local && (x<local.left || x>=local.right || y<local.top || y>=local.bottom || Math.abs(a[y*width+x]-b[y*width+x])<20)) continue
+          const u=x+tx+z*(x-width*.5)-r*(y-height*.5), v=y+ty+r*(x-width*.5)+z*(y-height*.5)
+          if (u<0 || v<0 || u>=width-1 || v>=height-1) continue
+          const ix=Math.floor(u), iy=Math.floor(v), f=u-ix, g=v-iy, i=iy*width+ix
+          const predicted=(b[i]+(b[i+1]-b[i])*f)*(1-g)+(b[i+width]+(b[i+width+1]-b[i+width])*f)*g
+          const p=y*width+x, e=Math.abs(a[p]-predicted)
+          residual+=Math.min(64,e)
+          if (e>35) bad++
+          base+=Math.min(64,Math.abs(a[p]-b[p]))
+          total++
+        }
+        if (local) return total>=25 && residual < base*.57 && bad<total*.36 ? {tx,ty,z,r,local} : null
+        if (!total || residual>base*.53 || residual>total*11 || bad>total*.09) return null
+        return {tx,ty,z,r}
+      }
+
+      function cameraFrame(a, b, w, h, model, t, out) {
+        const {tx,ty,z,r}=model
+        const s=1+t*z, angle=t*r, inv=1/(s*s+angle*angle)
+        const stride=w*4
+        function sample(src,x,y,dst,alpha) {
+          const ix=Math.floor(x), iy=Math.floor(y), i=(iy*w+ix)*4
+          const u=x-ix, v=y-iy
+          for (let c=0;c<3;c++) {
+            const j=i+c
+            const value=(src[j]+(src[j+4]-src[j])*u)*(1-v)+(src[j+stride]+(src[j+stride+4]-src[j+stride])*u)*v
+            out[dst+c]+=alpha*(value-out[dst+c])
+          }
+        }
+        out.set(t<.5?a:b)
+        const {left=0,top=0,right=w,bottom=h}=model.local || {}
+        function distance(src,p,dest,q) {
+          return Math.abs(src[p]-dest[q])+Math.abs(src[p+1]-dest[q+1])+Math.abs(src[p+2]-dest[q+2])
+        }
+        const denom = (1+z)*(1+z)+r*r
+        for (let y=top;y<bottom;y++) for (let x=left;x<right;x++) {
+          const i=(y*w+x)*4, px=x-w*.5-t*tx, py=y-h*.5-t*ty
+          const u=(s*px+angle*py)*inv, v=(s*py-angle*px)*inv
+          const ax=u+w*.5, ay=v+h*.5, bx=ax+tx+z*u-r*v, by=ay+ty+r*u+z*v
+          const first=ax>=0 && ay>=0 && ax<w-1 && ay<h-1
+          if (model.local) {
+            if (!first || bx<0 || by<0 || bx>=w-1 || by>=h-1) continue
+            const original = t<.5 ? a : b
+            sample(a,ax,ay,i,1)
+            let error=0
+            const j=(Math.floor(by)*w+Math.floor(bx))*4, fx=bx-Math.floor(bx), fy=by-Math.floor(by)
+            for (let c=0;c<3;c++) {
+              const k=j+c
+              const second=(b[k]+(b[k+4]-b[k])*fx)*(1-fy)+(b[k+stride]+(b[k+stride+4]-b[k+stride])*fx)*fy
+              error+=Math.abs(second-out[i+c])
+              out[i+c]+=(second-out[i+c])*t
+            }
+            const change=distance(a,i,b,i)
+            let bg=original
+            if (change>35) {
+              const cx=x-w*.5, cy=y-h*.5
+              const forwardX=round(x+tx+z*cx-r*cy), forwardY=round(y+ty+r*cx+z*cy)
+              const reverseX=round(w*.5+((cx-tx)*(1+z)+(cy-ty)*r)/denom)
+              const reverseY=round(h*.5+((cy-ty)*(1+z)-(cx-tx)*r)/denom)
+              const f=forwardX<0||forwardX>=w||forwardY<0||forwardY>=h ? 765 : distance(a,i,b,(forwardY*w+forwardX)*4)
+              const g=reverseX<0||reverseX>=w||reverseY<0||reverseY>=h ? 765 : distance(b,i,a,(reverseY*w+reverseX)*4)
+              if (Math.abs(f-g)>12) bg=f<g?b:a
+            }
+            const alpha=clamp((Math.min(136,change*1.45+19)-error)/28,0,1)
+            for (let c=0;c<3;c++) out[i+c]=bg[i+c]+(out[i+c]-bg[i+c])*alpha
+            continue
+          }
+          if (first) sample(a,ax,ay,i,1)
+          if (bx>=0 && by>=0 && bx<w-1 && by<h-1) sample(b,bx,by,i,first?t:1)
+        }
+      }
+
       function pairMotion(left, right) {
         const { width, height } = left.image
         if (width !== right.image.width || height !== right.image.height || right.time <= left.time || right.time - left.time > 125000)
@@ -1792,14 +2134,23 @@ void main(){
         const pan = coherentPan(ay, by, width, height)
         if (pan?.ambiguous) return { ambiguous: true }
         if (pan) return { pan }
+        const layers = translationLayers(ay, by, width, height)
+        if (layers) return { layers }
         const forward = motionField(ay, by, width, height, true)
         if (!forward) return null
+        const camera = cameraMotion(ay, by, width, height, forward)
+        if (camera) return { camera }
+        if (mismatches < samples*.24) {
+          const object = cameraMotion(ay,by,width,height,forward,true)
+          if (object) return {camera:object}
+        }
         const backward = motionField(by, ay, width, height, true)
         if (!backward) return null
         const columns = Math.floor(width / 8),
           rows = Math.floor(height / 8)
-        const dx = new Int16Array(columns * rows),
-          dy = new Int16Array(columns * rows)
+        const dx = new Float32Array(columns * rows),
+          dy = new Float32Array(columns * rows),
+          weights = new Float32Array(columns * rows)
         const usable = new Uint8Array(columns * rows)
         let matched = 0,
           changed = 0,
@@ -1812,6 +2163,7 @@ void main(){
             forward.panY === -backward.panY &&
             (forward.panX || forward.panY)
           ) {
+            weights[i] = 1
             dx[i] = forward.panX
             dy[i] = forward.panY
             usable[i] = 1
@@ -1831,20 +2183,22 @@ void main(){
           if (!backward.weights[j] || Math.abs(u + reverseX) + Math.abs(v + reverseY) > 2) continue
           const p = y * width + x
           if (Math.abs(ay[p] - by[p + forward.vectors[i]]) > 30) changed++
-          dx[i] = u
-          dy[i] = v
+          const fine = refineTile(ay, by, width, height, x-4, y-4, u, v)
+          weights[i] = Math.min(1,Math.min(forward.weights[i],backward.weights[j])*2.2)
+          dx[i] = fine ? fine[0] : u
+          dy[i] = fine ? fine[1] : v
           usable[i] = 1
           matched++
           if (u || v) moving++
         }
         if (matched < dx.length * 0.32 || changed > matched * 0.35 || !moving) return null
-        return { dx, dy, usable, columns, rows, forward, backward }
+        return { dx, dy, usable, columns, weights }
       }
 
       function motionWorkerSource() {
-        const functions = [identicalPixels, luminance, halfLuma, pyramidGuide, motionField, cubicWeights, coherentPan, localTranslation, pairMotion]
+        const functions = [identicalPixels, luminance, halfLuma, pyramidGuide, motionField, cubicWeights, coherentPan, localTranslation, translationLayers, refineTile, cameraMotion, pairMotion]
         return [
-          'const round = Math.round;',
+          'const round = Math.round, clamp = (x,a,b) => Math.max(a,Math.min(b,x));',
           ...functions.map(fn => fn.toString()),
           `let previousFrame = null;
           self.onmessage = ({ data: { id, left, right, previousId } }) => {
@@ -1855,10 +2209,8 @@ void main(){
               }
               const result = pairMotion(left, right);
               previousFrame = { id, frame: right };
-              const transfer = result?.forward ? [
-                result.dx.buffer, result.dy.buffer, result.usable.buffer,
-                result.forward.vectors.buffer, result.forward.weights.buffer,
-                result.backward.vectors.buffer, result.backward.weights.buffer
+              const transfer = result?.usable ? [
+                result.dx.buffer, result.dy.buffer, result.usable.buffer, result.weights.buffer
               ] : [];
               self.postMessage({ id, result }, transfer);
             } catch (error) {
@@ -1944,74 +2296,14 @@ void main(){
           data.set(t < .5 ? a : b)
           return
         }
+        if (motion.camera) return cameraFrame(a, b, width, height, motion.camera, t, data)
+        if (motion.layers) return layerFrame(a, b, width, height, motion, t, data)
         if (motion.region) return moveRegion(a, b, width, motion.region, t, data)
         if (motion.pan) {
           panFrame(a,b,width,height,motion.pan.dx,motion.pan.dy,t,data)
           return
         }
-        const { dx, dy, usable, columns, rows } = motion
-        const nearest = t < 0.5 ? a : b
-        const priority = (motion.priority ??= new Float32Array(dx.length)).fill(0)
-        const projected = (motion.projected ??= new Int32Array(dx.length)).fill(-1)
-        for (let i = 0; i < dx.length; i++) {
-          if (!usable[i]) continue
-          const x = (i % columns) + (t * dx[i]) / 8,
-            y = Math.floor(i / columns) + (t * dy[i]) / 8
-          const u = Math.floor(x),
-            v = Math.floor(y)
-          for (let row = v; row <= v + 1; row++) {
-            if (row < 0 || row >= rows) continue
-            for (let col = u; col <= u + 1; col++) {
-              if (col < 0 || col >= columns) continue
-              const j = row * columns + col
-              const score = (1 - Math.abs(x - col)) * (1 - Math.abs(y - row)) * (dx[i] || dy[i] ? 1 : 0.45)
-              if (score > priority[j] && score > 0.1) {
-                priority[j] = score
-                projected[j] = i
-              }
-            }
-          }
-        }
-        const stride = width * 4
-        data.set(nearest)
-        for (let row = 0; row < rows; row++) {
-          for (let col = 0; col < columns; col++) {
-            const tile = projected[row * columns + col]
-            if (tile < 0) continue
-            const u = dx[tile],
-              v = dy[tile]
-            if (!u && !v) continue
-            const ox = Math.floor(-t * u),
-              oy = Math.floor(-t * v)
-            const fx = -t * u - ox,
-              fy = -t * v - oy
-            const wa = (1 - fx) * (1 - fy),
-              wb = fx * (1 - fy),
-              wc = (1 - fx) * fy,
-              wd = fx * fy
-            const x0 = Math.max(col * 8, -ox, -ox - u)
-            const y0 = Math.max(row * 8, -oy, -oy - v)
-            const x1 = Math.min(col * 8 + 8, width - 1 - ox - Math.max(0, u))
-            const y1 = Math.min(row * 8 + 8, height - 1 - oy - Math.max(0, v))
-            for (let y = y0; y < y1; y++) {
-              for (let x = x0; x < x1; x++) {
-                const dst = (y * width + x) * 4
-                const p = dst + oy * stride + ox * 4,
-                  q = p + v * stride + u * 4
-                if (Math.abs(a[p] - b[q]) + Math.abs(a[p + 1] - b[q + 1]) + Math.abs(a[p + 2] - b[q + 2]) > 96)
-                  continue
-                for (let c = 0; c < 3; c++) {
-                  const i = p + c,
-                    j = q + c
-                  const first = wa * a[i] + wb * a[i + 4] + wc * a[i + stride] + wd * a[i + stride + 4]
-                  const last = wa * b[j] + wb * b[j + 4] + wc * b[j + stride] + wd * b[j + stride + 4]
-                  data[dst + c] = first + (last - first) * t
-                }
-              }
-            }
-          }
-        }
-        refineOcclusion(a, b, width, height, motion, t, data)
+        blendFlow(a, b, width, height, motion, t, data)
       }
 
       function usesTemporalDetail(p) {
@@ -2136,8 +2428,9 @@ void main(){
         }
       }
 
-      let restorePreview, previewStrength
+      let restorePreview, previewStrength, reduced
       function render(src = original, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100), reconstruction = null) {
+        const playingPreview = src === original && !video.paused
         if (src === original) {
           if (original.width !== video.videoWidth || original.height !== video.videoHeight) {
             original.width = video.videoWidth
@@ -2152,6 +2445,17 @@ void main(){
             previewStrength = strength
           }
           src = restorePreview(src, 0).canvas
+        }
+        if (playingPreview && src.width > frame.width && frame.width < fullWidth) {
+          reduced ??= document.createElement('canvas')
+          if (reduced.width !== frame.width || reduced.height !== frame.height) {
+            reduced.width = frame.width
+            reduced.height = frame.height
+          }
+          const ctx = reduced.getContext('2d', {alpha:false})
+          ctx.imageSmoothingQuality = 'high'
+          ctx.drawImage(src, 0, 0, frame.width, frame.height)
+          src = reduced
         }
         if (src === video && tracks?.vide?.rotated && gl) {
           if (!rotator) rotator = document.createElement('canvas')
@@ -3330,7 +3634,46 @@ void main(){
         const out = document.querySelector('output[for="' + input.id + '"]')
         if (out) out.value = input.value
       }
+      let inspectRAF = 0, inspectTimer = 0
+      function hideInspection() {
+        cancelAnimationFrame(inspectRAF)
+        clearTimeout(inspectTimer)
+        $('inspection').hidden = true
+      }
+      function inspectPoint(clientY) {
+        hideInspection()
+        if (busy || !video.paused || video.seeking || frame.width !== fullWidth || $('comparison').hidden) return
+        inspectRAF = requestAnimationFrame(() => {
+          if (busy || !video.paused || video.seeking || view.hidden || $('comparison').hidden) return
+          const box = view.getBoundingClientRect(), rect = frame.getBoundingClientRect()
+          const pane = $('inspection')
+          const w = Math.min(204,Math.floor((box.width-26)/2)), h = Math.min(122,Math.floor(box.height*.35))
+          if (w<70 || h<45 || !rect.width) return
+          const px = box.width*$('split').value/100
+          const py = clamp((clientY ?? box.top+box.height*.5)-box.top,0,box.height)
+          const size = Math.min(2,devicePixelRatio)
+          const cropW = Math.min(fullWidth,round(w*size)), cropH = Math.min(fullHeight,round(h*size))
+          const x = clamp(round((box.left+px-rect.left)*fullWidth/rect.width-cropW/2),0,fullWidth-cropW)
+          const y = clamp(round((box.top+py-rect.top)*fullHeight/rect.height-cropH/2),0,fullHeight-cropH)
+          const lens = $('lens')
+          if (lens.width !== cropW*2 || lens.height !== cropH) {
+            lens.width = cropW*2
+            lens.height = cropH
+          }
+          const ctx = lens.getContext('2d', {alpha:false})
+          const sx = original.width/fullWidth, sy = original.height/fullHeight
+          ctx.drawImage(original, x*sx,y*sy,cropW*sx,cropH*sy,0,0,cropW,cropH)
+          ctx.drawImage(frame, x,y,cropW,cropH,cropW,0,cropW,cropH)
+          pane.style.width = 2*w+'px'
+          pane.style.height = h+'px'
+          pane.style.left = clamp(px-w,10,box.width-2*w-10)+'px'
+          pane.style.top = (py>box.height*.5 ? 10 : box.height-h-10)+'px'
+          pane.hidden = false
+          inspectTimer = setTimeout(hideInspection, 1500)
+        })
+      }
       function compareView() {
+        hideInspection()
         const show = $('compare').getAttribute('aria-pressed') === 'true' && !busy
         const pos = +$('split').value
         view.style.setProperty('--pos', pos + '%')
@@ -3386,6 +3729,7 @@ void main(){
         }
       }
       function preview() {
+        hideInspection()
         if (!busy && !view.hidden && !video.seeking && video.readyState >= 2) {
           try {
             previewSize(!video.paused)
@@ -3620,7 +3964,10 @@ void main(){
         video.currentTime = Math.min(target, Math.max(0, video.duration - .00001))
         updateTime(target)
       }
-      $('split').oninput = compareView
+      $('split').oninput = () => {
+        compareView()
+        inspectPoint()
+      }
       $('compare').onclick = () => {
         $('compare').setAttribute('aria-pressed', $('comparison').hidden)
         compareView()
@@ -3633,10 +3980,11 @@ void main(){
         layout()
         if (!video.paused) queuePreview()
       }
-      function moveDivider(x) {
+      function moveDivider(x,y) {
         const bounds = view.getBoundingClientRect()
         $('split').value = clamp(100 * (x - bounds.left) / bounds.width, 0, 100)
         compareView()
+        inspectPoint(y)
       }
       view.onpointerdown = (e) => {
         if (busy || drag || !e.isPrimary || e.button !== 0) return
@@ -3649,12 +3997,12 @@ void main(){
         drag = { id: e.pointerId, split, x: e.clientX - panX, y: e.clientY - panY }
         if (split) {
           $('split').focus({ preventScroll: true })
-          moveDivider(e.clientX)
+          moveDivider(e.clientX,e.clientY)
         }
       }
       view.onpointermove = (e) => {
         if (drag?.id !== e.pointerId || busy) return
-        if (drag.split) moveDivider(e.clientX)
+        if (drag.split) moveDivider(e.clientX,e.clientY)
         else {
           panX = e.clientX - drag.x
           panY = e.clientY - drag.y
