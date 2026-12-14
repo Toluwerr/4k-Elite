@@ -1491,18 +1491,21 @@ void main(){
         }
         const base = integerCost(0, 0)
         if (base < 1.2) return null
-        const candidates = []
+        const candidates = [], near = [null,null,null,null]
         for (let dy=-reach; dy<=reach; dy++) for (let dx=-reach; dx<=reach; dx++) {
           const penalty = .025 * (Math.abs(dx) + Math.abs(dy))
           const ceiling = candidates.length < 8 ? Infinity : candidates[7][0] - penalty
-          const score = integerCost(dx, dy, ceiling) + penalty
+          const band = Math.min(3,Math.floor(Math.max(Math.abs(dx),Math.abs(dy))/4))
+          const score = integerCost(dx, dy, Math.max(ceiling, (near[band]?.[0] ?? Infinity)-penalty)) + penalty
+          if(!near[band] || score<near[band][0]) near[band]=[score,dx,dy]
           if(candidates.length<8 || score<candidates[7][0]) {
             candidates.push([score,dx,dy])
             candidates.sort((a,b)=>a[0]-b[0])
             if(candidates.length>8)candidates.pop()
           }
         }
-        let best = [Infinity,0,0]
+        for(const seed of near)if(seed&&!candidates.some(c=>c[1]===seed[1]&&c[2]===seed[2]))candidates.push(seed)
+        let best = [Infinity,0,0], refined=[]
         for (const candidate of candidates) {
           let [,dx,dy] = candidate
           let score=cost(dx,dy,true)[0]+.025*(Math.abs(dx)+Math.abs(dy))
@@ -1515,6 +1518,7 @@ void main(){
               if(e<score){score=e;dx=px;dy=py}
             }
           }
+          refined.push([cost(dx,dy,true)[0],dx,dy])
           if(score<best[0])best=[score,dx,dy]
         }
         const [,dx,dy]=best
@@ -1538,6 +1542,7 @@ void main(){
           total++
         }
         if(!total||reliable/total<.92||mismatch/total>8)return null
+        if(refined.some(([e,u,v])=>Math.abs(u-dx)+Math.abs(v-dy)>3 && e<=error+.15))return {ambiguous:true}
         return {dx,dy}
       }
 
@@ -1789,6 +1794,7 @@ void main(){
         const ay = (left.y ??= luminance(a))
         const by = (right.y ??= luminance(b))
         const pan = coherentPan(ay, by, width, height)
+        if (pan?.ambiguous) return { ambiguous: true }
         if (pan) return { pan }
         const forward = motionField(ay, by, width, height, true)
         if (!forward) return null
@@ -1938,6 +1944,10 @@ void main(){
           b = right.image.data
         if (t <= .001 || t >= .999) {
           data.set(t <= .001 ? a : b)
+          return
+        }
+        if (motion.ambiguous) {
+          data.set(t < .5 ? a : b)
           return
         }
         if (motion.pan) {
@@ -2101,13 +2111,14 @@ void main(){
                   }
                 }
                 if (!result) {
-                  if (field) {
+                  if (field?.ambiguous) ctx.putImageData(t < .5 ? left.image : right.image, 0, 0)
+                  else if (field) {
                     intermediate(left, right, field, t, image)
                     ctx.putImageData(image, 0, 0)
                   } else ctx.putImageData(t >= .999 ? right.image : left.image, 0, 0)
                   result = canvas
                 }
-                yield { src: result, time, motionKind: t <= .001 || t >= .999 ? 'source' : field ? 'estimated' : 'held' }
+                yield { src: result, time, motionKind: t <= .001 || t >= .999 ? 'source' : field && !field.ambiguous ? 'estimated' : 'held' }
                 index++
               }
             }
