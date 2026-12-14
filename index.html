@@ -80,6 +80,10 @@
       #view.zoomed { cursor: grab; }
       .plane { transform-origin: 0 0; }
       video, #frame { object-fit: fill; display: block; }
+      #view video { opacity: 0; pointer-events: none; }
+      #original { display: block; width: 100%; height: 100%; }
+      #comparison { position: absolute; inset: 0; pointer-events: none; }
+      #comparison #split { pointer-events: auto; }
       #mask { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
       #split { appearance: none; opacity: 0; cursor: ew-resize; margin: 0; touch-action: none; }
       .zoomed #split { width: 38px; left: calc(var(--pos) - 19px); }
@@ -212,7 +216,7 @@
             </button>
           </div>
           <div id="view" hidden style="--pos: 50%">
-            <div class="plane"><video muted playsinline preload="auto" disablepictureinpicture></video></div>
+            <div class="plane"><video muted playsinline preload="auto" disablepictureinpicture></video><canvas id="original"></canvas></div>
             <div id="mask">
               <div class="plane"><canvas id="frame"></canvas></div>
             </div>
@@ -394,12 +398,13 @@
         </button>
       </div>
       <p>
-        Open a local video. Drag the comparison line to check edges. Use 1:1 to inspect individual output pixels
+        Drag the divider to compare the source on the left with the enhanced image on the right. Pause for full 4K or use 1:1 to inspect output pixels
         and drag the picture to pan. The camera saves a full-resolution PNG.
       </p>
       <p>
         The long side becomes 3840 pixels. Portrait and square clips retain their shape. Edge definition adapts to
-        local contrast and direction. Check thin lines at 1:1 and lower Fine detail if texture looks grainy.
+        local contrast and direction. A small built-in neural network refines brightness around edges and textures.
+        If unavailable, an adaptive filter takes over. Everything runs offline. Lower Fine detail if texture looks grainy.
       </p>
       <p>
         Pause on a representative frame and choose Auto tune. It shrinks the frame, tries different reconstructions
@@ -410,7 +415,7 @@
         Raise Compression cleanup for visible blocks or stepped gradients. Leave it at zero for clean footage.
         Motion cleanup reduces flicker. Exports default to 60 fps, with interpolation enabled when a lower source
         rate is detected. Both motion options run during export only; the preview does not show interpolated motion.
-        Unreliable motion is held rather than invented. Fast movement can distort details. Choose Source to preserve timing.
+        Hard cuts and uncertain motion can produce held frames. Source timing is capped at 60 fps.
       </p>
       <p>
         Use a current desktop browser with WebCodecs. Input support depends on your browser. Standard MP4 tracks
@@ -445,6 +450,8 @@
       const video = document.querySelector('video'),
         stage = $('stage'),
         view = $('view')
+      const original = $('original')
+      const reference = original.getContext('2d', { alpha: false })
       let frame = $('frame')
       const clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
         round = Math.round,
@@ -466,236 +473,54 @@ vec4 cubic(float x){
  float y=1.-x;
  return vec4(-.5*x*y*y,1.-2.5*x*x+1.5*x*x*x,1.-2.5*y*y+1.5*y*y*y,-.5*y*x*x);
 }
-vec3 directional(vec3 t[16],vec2 f,vec2 axis,vec3 base){
- float angle=.5*atan(axis.y,axis.x);
- vec2 normal=vec2(cos(angle),sin(angle));
- vec2 tangent=vec2(-normal.y,normal.x);
- vec3 av=vec3(0),bv=vec3(0);
- float aw=0.,bw=0.,an=0.,bn=0.;
- for(int j=0;j<4;j++)for(int i=0;i<4;i++){
-  vec2 d=vec2(i-1,j-1)-f;
-  float n=dot(d,normal);
-  float k=max(0.,1.-abs(dot(d,tangent))/1.6);
-  float z=.065+abs(n);
-  k=k*k/(z*z*z*z);
-  float side=smoothstep(-.035,.035,n);
-  float a=k*(1.-side),b=k*side;
-  av+=t[j*4+i]*a;
-  bv+=t[j*4+i]*b;
-  aw+=a;
-  bw+=b;
-  an+=a*n;
-  bn+=b*n;
- }
- if(min(aw,bw)<.00001)return base;
- float a=an/aw,b=bn/bw;
- return mix(av/aw,bv/bw,clamp(-a/max(.0001,b-a),0.,1.));
+vec3 sampleAt(int x,int y){
+ return texelFetch(source,ivec2(x,y),0).rgb;
 }
-float edgeCoverage(float d,float a,float b){
- float z=d+.5*(a+b);
- if(z<=0.)return 0.;
- if(z>=a+b)return 1.;
- if(b<.0001)return clamp(z/a,0.,1.);
- if(z<b)return z*z/(2.*a*b);
- if(z<a)return (z-.5*b)/a;
- float tail=a+b-z;
- return 1.-tail*tail/(2.*a*b);
+vec3 filterRow(vec4 w,vec3 a,vec3 b,vec3 c,vec3 d){
+ return w.x*a+w.y*b+w.z*c+w.w*d;
 }
-float inverseCoverage(float q,float a,float b){
- if(q<b/(2.*a))return sqrt(2.*a*b*q)-.5*(a+b);
- if(q>1.-b/(2.*a))return .5*(a+b)-sqrt(2.*a*b*(1.-q));
- return (q-.5)*a;
-}
-vec3 geometricEdge(vec3 t[16],float l[16],vec2 f,vec2 axis,float coherence,float scale,float noise,vec3 result){
- if(coherence<.8||scale<=1.)return result;
- int dark=0,light=0;
- for(int k=1;k<16;k++){
-  if(l[k]<l[dark])dark=k;
-  if(l[k]>l[light])light=k;
- }
- float range=l[light]-l[dark];
- if(range<.22)return result;
- float angle=.5*atan(axis.y,axis.x);
- vec2 normal=vec2(cos(angle),sin(angle));
- float direction=0.;
- for(int j=1;j<3;j++)for(int i=1;i<3;i++){
-  int k=j*4+i;
-  direction+=dot(vec2(l[k+1]-l[k-1],l[k+4]-l[k-4]),normal);
- }
- if(direction<0.)normal=-normal;
- float a=max(abs(normal.x),abs(normal.y)),b=min(abs(normal.x),abs(normal.y));
- float center=0.,weight=0.;
- int lowCount=0,highCount=0;
- for(int j=0;j<4;j++)for(int i=0;i<4;i++){
-  float q=clamp((l[j*4+i]-l[dark])/range,0.,1.);
-  if(q<.035){lowCount++;continue;}
-  if(q>.965){highCount++;continue;}
-  float w=4.*q*(1.-q);
-  center+=w*(dot(vec2(i-1,j-1)-f,normal)-inverseCoverage(q,a,b));
-  weight+=w;
- }
- if(weight<.65||lowCount<3||highCount<3)return result;
- center/=weight;
- float error=0.,worst=0.,colorError=0.;
- for(int j=0;j<4;j++)for(int i=0;i<4;i++){
-  int k=j*4+i;
-  float q=clamp((l[k]-l[dark])/range,0.,1.);
-  float prediction=edgeCoverage(dot(vec2(i-1,j-1)-f,normal)-center,a,b);
-  float e=abs(q-prediction);
-  error+=e;
-  worst=max(worst,e);
-  vec3 chroma=abs(t[k]-mix(t[dark],t[light],q));
-  colorError=max(colorError,max(chroma.r,max(chroma.g,chroma.b)));
- }
- float fit=(1.-smoothstep(.008,.04,error/16.))*(1.-smoothstep(.045,.12,worst));
- fit*=1.-smoothstep(.025,.09,colorError);
- float confidence=fit*smoothstep(.8,.98,coherence)*smoothstep(.22,.45,range)*smoothstep(1.,2.,scale);
- if(confidence<.001)return result;
- vec3 predicted=mix(t[dark],t[light],edgeCoverage(-center*scale,a,b));
- return mix(result,predicted,.85*confidence*(1.-noise));
-}
-float periodicSample(float l[16],int i,int j,bool transpose){
- return l[transpose?i*4+j:j*4+i];
-}
-vec2 periodicDetail(float l[16],vec2 f,vec2 axis,float scale){
- bool transpose=axis.x<0.;
- float numerator=0.,denominator=0.,energy=0.,crossEnergy=0.;
- for(int j=0;j<4;j++){
-  float a=periodicSample(l,1,j,transpose)-periodicSample(l,0,j,transpose);
-  float b=periodicSample(l,2,j,transpose)-periodicSample(l,1,j,transpose);
-  float c=periodicSample(l,3,j,transpose)-periodicSample(l,2,j,transpose);
-  numerator+=b*(a+c)*.5;
-  denominator+=b*b;
-  energy+=a*a+b*b+c*c;
- }
- for(int j=0;j<3;j++)for(int i=0;i<4;i++){
-  float d=periodicSample(l,i,j+1,transpose)-periodicSample(l,i,j,transpose);
-  crossEnergy+=d*d;
- }
- if(denominator<.0005||crossEnergy>energy*.35)return vec2(0.);
- float cosine=numerator/denominator;
- if(cosine<-.5||cosine>.86)return vec2(0.);
- float error=0.;
- for(int j=0;j<4;j++){
-  float a=periodicSample(l,1,j,transpose)-periodicSample(l,0,j,transpose);
-  float b=periodicSample(l,2,j,transpose)-periodicSample(l,1,j,transpose);
-  float c=periodicSample(l,3,j,transpose)-periodicSample(l,2,j,transpose);
-  float d=a+c-2.*cosine*b;
-  error+=d*d;
- }
- float confidence=(1.-smoothstep(.001,.025,error/(energy+.00001)))*
-  (1.-smoothstep(.12,.35,crossEnergy/(energy+.00001)))*smoothstep(.001,.008,denominator);
- if(confidence<.001)return vec2(0.);
- float omega=acos(cosine),halfAngle=.5*omega;
- float sinHalf=sin(halfAngle),cosHalf=cos(halfAngle);
- float cosDenominator=2.*(cosHalf-cos(1.5*omega));
- float sinDenominator=2.*sinHalf;
- float ratio=scale*sin(omega/(2.*scale))/sinHalf;
- float x=transpose?f.y:f.x,y=transpose?f.x:f.y;
- float cx=cos(omega*(x-.5)),sx=sin(omega*(x-.5));
- vec4 weights=cubic(y);
- float predicted=0.;
- for(int j=0;j<4;j++){
-  float a=periodicSample(l,0,j,transpose),b=periodicSample(l,1,j,transpose);
-  float c=periodicSample(l,2,j,transpose),d=periodicSample(l,3,j,transpose);
-  float amplitude=(b+c-a-d)/cosDenominator;
-  float quadrature=(c-b)/sinDenominator;
-  float mean=.5*(b+c)-amplitude*cosHalf;
-  predicted+=weights[j]*(mean+ratio*(amplitude*cx+quadrature*sx));
- }
- return vec2(predicted,confidence);
-}
-float maxChannel(vec3 v){return max(v.r,max(v.g,v.b));}
-vec3 restoreChroma(vec3 t[16],float l[16],vec2 axis,float coherence,float scale,vec3 result){
- if(coherence<.75||scale<=1.05||abs(axis.y)/(length(axis)+.0001)>.90)return result;
- float low=l[0],high=l[0];
- for(int k=1;k<16;k++){low=min(low,l[k]);high=max(high,l[k]);}
- float range=high-low;
- if(range<.15)return result;
- vec3 c[16],a=vec3(0),b=vec3(0);
- float aw=0.,bw=0.;
- for(int k=0;k<16;k++){
-  c[k]=t[k]-l[k];
-  float q=clamp((l[k]-low)/range,0.,1.);
-  float u=1.-smoothstep(.04,.22,q),v=smoothstep(.78,.96,q);
-  a+=u*c[k];b+=v*c[k];aw+=u;bw+=v;
- }
- if(min(aw,bw)<2.5)return result;
- a/=aw;b/=bw;
- float span=maxChannel(abs(b-a));
- if(span<.025)return result;
- float error=0.,tail=0.,spread=0.,peakC=0.,peakY=0.;
- for(int j=0;j<4;j++)for(int i=0;i<4;i++){
-  int k=j*4+i;
-  float q=clamp((l[k]-low)/range,0.,1.);
-  float d=maxChannel(abs(c[k]-mix(a,b,q))),w=abs(q-.5)*2.;
-  error+=d*d;tail+=w*d*d;spread+=w;
-  if(i<3){
-   peakC=max(peakC,maxChannel(abs(c[k+1]-c[k])));
-   peakY=max(peakY,abs(l[k+1]-l[k]));
-  }
-  if(j<3){
-   peakC=max(peakC,maxChannel(abs(c[k+4]-c[k])));
-   peakY=max(peakY,abs(l[k+4]-l[k]));
-  }
- }
- float blur=1.-smoothstep(.55,.88,(peakC/span)/max(.001,peakY/range));
- float weight=smoothstep(.75,.95,coherence)*smoothstep(.15,.35,range)*
-  smoothstep(.025,.08,span)*(1.-smoothstep(.22,.65,sqrt(error/16.)/span))*
-  (1.-smoothstep(.25,.65,sqrt(tail/max(1.,spread))/span))*blur;
- if(weight<.001)return result;
- float y=lum(result);
- vec3 delta=mix(a,b,clamp((y-low)/range,0.,1.))-(result-y);
- delta-=lum(delta);
- delta*=min(1.,.065/max(.00001,maxChannel(abs(delta))))*.75*weight*smoothstep(1.05,2.,scale);
- float safe=1.;
- for(int k=0;k<3;k++){
-  if(delta[k]>.000001)safe=min(safe,(1.-result[k])/delta[k]);
-  else if(delta[k]<-.000001)safe=min(safe,-result[k]/delta[k]);
- }
- return result+delta*clamp(safe,0.,1.);
+void measure(vec3 left,vec3 right,vec3 up,vec3 down,float weight,
+             inout vec2 axis,inout float energy,inout vec3 blur,inout float bottom,inout float top,inout float roughness,float center){
+ float a=lum(left),b=lum(right),c=lum(up),d=lum(down);
+ vec2 g=vec2(b-a,d-c);
+ bottom=min(bottom,min(min(a,b),min(c,d)));
+ top=max(top,max(max(a,b),max(c,d)));
+ axis+=vec2(g.x*g.x-g.y*g.y,2.*g.x*g.y);
+ energy+=dot(g,g);
+ roughness+=weight*abs(center-.25*(a+b+c+d));
+ blur+=(left+right+up+down)*.25*weight;
 }
 void main(){
- vec2 size=vec2(textureSize(source,0));
+ ivec2 dims=textureSize(source,0);
+ vec2 size=vec2(dims);
  vec2 pos=vec2(gl_FragCoord.x,target.y-gl_FragCoord.y)*size/target-.5;
  vec2 f=fract(pos);
  vec4 wx=cubic(f.x),wy=cubic(f.y);
- vec3 t[16],base=vec3(0);
- float l[16];
- ivec2 start=ivec2(floor(pos))-1;
- for(int j=0;j<4;j++){
-  vec3 row=vec3(0);
-  for(int i=0;i<4;i++){
-   int k=j*4+i;
-   t[k]=texelFetch(source,clamp(start+ivec2(i,j),ivec2(0),ivec2(size)-1),0).rgb;
-   l[k]=lum(t[k]);
-   row+=wx[i]*t[k];
-  }
-  base+=wy[j]*row;
- }
- vec3 lo=min(min(t[5],t[6]),min(t[9],t[10]));
- vec3 hi=max(max(t[5],t[6]),max(t[9],t[10]));
- float low=min(min(l[5],l[6]),min(l[9],l[10]));
- float high=max(max(l[5],l[6]),max(l[9],l[10]));
+ ivec2 cell=ivec2(floor(pos));
+ ivec4 X=clamp(cell.x+ivec4(-1,0,1,2),0,dims.x-1);
+ ivec4 Y=clamp(cell.y+ivec4(-1,0,1,2),0,dims.y-1);
+ vec3 a=sampleAt(X.x,Y.x), b=sampleAt(X.y,Y.x), c=sampleAt(X.z,Y.x), d=sampleAt(X.w,Y.x);
+ vec3 e=sampleAt(X.x,Y.y), p=sampleAt(X.y,Y.y), q=sampleAt(X.z,Y.y), h=sampleAt(X.w,Y.y);
+ vec3 i=sampleAt(X.x,Y.z), r=sampleAt(X.y,Y.z), s=sampleAt(X.z,Y.z), l=sampleAt(X.w,Y.z);
+ vec3 m=sampleAt(X.x,Y.w), n=sampleAt(X.y,Y.w), o=sampleAt(X.z,Y.w), t=sampleAt(X.w,Y.w);
+ vec3 base=filterRow(wy,filterRow(wx,a,b,c,d),filterRow(wx,e,p,q,h),
+                         filterRow(wx,i,r,s,l),filterRow(wx,m,n,o,t));
+ vec3 lo=min(min(p,q),min(r,s));
+ vec3 hi=max(max(p,q),max(r,s));
+ float low=min(min(lum(p),lum(q)),min(lum(r),lum(s)));
+ float high=max(max(lum(p),lum(q)),max(lum(r),lum(s)));
  float span=high-low;
  vec2 axis=vec2(0);
- float energy=0.,roughness=0.;
+ float energy=0.;
  vec3 blur=vec3(0);
- float bottom=low,top=high;
+ float bottom=low,top=high,roughness=0.;
  float y=lum(base);
- for(int j=1;j<3;j++)for(int i=1;i<3;i++){
-  int k=4*j+i;
-  vec2 grad=vec2(l[k+1]-l[k-1],l[k+4]-l[k-4]);
-  bottom=min(bottom,min(min(l[k-1],l[k+1]),min(l[k-4],l[k+4])));
-  top=max(top,max(max(l[k-1],l[k+1]),max(l[k-4],l[k+4])));
-  axis+=vec2(grad.x*grad.x-grad.y*grad.y,2.*grad.x*grad.y);
-  energy+=dot(grad,grad);
-  vec2 d=abs(vec2(i-1,j-1)-f);
-  float w=(1.-d.x)*(1.-d.y);
-  vec3 localMean=(t[k-1]+t[k+1]+t[k-4]+t[k+4])*.25;
-  blur+=localMean*w;
-  roughness+=abs(l[k]-lum(localMean))*w;
- }
+ vec2 nearWeight=1.-f;
+ vec2 farWeight=1.-abs(1.-f);
+ measure(e,q,b,r,nearWeight.x*nearWeight.y,axis,energy,blur,bottom,top,roughness,lum(p));
+ measure(p,h,c,s,farWeight.x*nearWeight.y,axis,energy,blur,bottom,top,roughness,lum(q));
+ measure(i,s,p,n,nearWeight.x*farWeight.y,axis,energy,blur,bottom,top,roughness,lum(r));
+ measure(r,l,q,o,farWeight.x*farWeight.y,axis,energy,blur,bottom,top,roughness,lum(s));
  float coherence=length(axis)/(energy+.0001);
  float strength=coherence*smoothstep(.025,.19,span);
  float flatness=1.-smoothstep(.006,.13,abs(y-lum(blur))+.24*sqrt(energy));
@@ -711,14 +536,6 @@ void main(){
  float chromaGuard=smoothstep(.24,.68,span/max(.001,colorRange));
  float control=smoothstep(1.,2.25,scale);
  float enhance=(.45+.55*control)*settings.x*2.5/(.7+settings.x);
- float diagonal=abs(axis.y)/(length(axis)+.0001);
- float confidence=smoothstep(.65,.97,coherence)*smoothstep(.08,.4,span);
- float directionalMix=.65*confidence*smoothstep(.18,.75,diagonal);
- directionalMix*=smoothstep(1.,1.5,scale)*chromaGuard;
- if(directionalMix>.001){
-  vec3 guided=directional(t,f,axis,base);
-  base=mix(base,guided,directionalMix);
- }
  float historyInfluence=0.;
  if(historyEnabled && scale>1.05){
   ivec2 tile=ivec2(floor(pos/8.));
@@ -748,16 +565,66 @@ void main(){
  float position=clamp((lum(result)-bottom)/max(.001,extent),0.,1.);
  float slope=position*(1.-position)*(2.*position-1.)*extent;
  float profile=slope*1.85*clearEdge*enhance*chromaGuard;
- result+=detail+edge*strength*settings.x*.86+profile;
- if(historyInfluence<.999&&extent<.22&&scale>1.05&&settings.y>.001&&settings.z<.999){
-  vec2 periodic=periodicDetail(l,f,axis,scale);
-  float weight=periodic.y*settings.y*(1.-settings.z)*smoothstep(1.,2.,scale)*chromaGuard*(1.-historyInfluence);
-  result+=clamp(periodic.x-lum(result),-.12,.12)*weight;
- }
- if(historyInfluence<.999)result=mix(result,geometricEdge(t,l,f,axis,coherence,scale,noise,result),1.-historyInfluence);
- float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045;
+ float sharpen=detail+edge*strength*settings.x*.86+profile;
+ float mixWeight=0.;
+ float learned=0.;
+#ifdef LOCAL_MODEL
+ float norm=extent+.03;
+ float linearY=mix(mix(lum(p),lum(q),f.x),mix(lum(r),lum(s),f.x),f.y);
+ vec2 offset=f*(1.-f);
+ vec4 u=vec4((y-linearY)*5.,(y-lum(blur))*2.,y-(low+high)*.5,y-(bottom+top)*.5)/norm;
+ vec4 v=vec4(span/norm,coherence,abs(axis.y)/(length(axis)+.0001),sqrt(energy)/norm);
+ vec4 w=vec4(offset.x+offset.y,(offset.x-offset.y)*axis.x/(length(axis)+.0001),1./max(1.,scale),extent);
+ float residual=-0.1265433;
+ vec4 layer0=vec4(-2.149715,-2.335531,1.820275,1.910205);
+ layer0+=u.x*vec4(0.194540,0.106430,0.010778,0.209889);
+ layer0+=u.y*vec4(-0.144138,-0.835604,-0.167374,-0.241579);
+ layer0+=u.z*vec4(1.394561,-2.786683,-1.277876,1.081574);
+ layer0+=u.w*vec4(-2.884113,3.529899,-4.350049,-2.912177);
+ layer0+=v.x*vec4(0.359373,1.628206,0.938131,-0.042231);
+ layer0+=v.y*vec4(0.643934,0.250940,-0.669600,-0.687960);
+ layer0+=v.z*vec4(-0.137099,-0.142337,0.040814,0.067914);
+ layer0+=v.w*vec4(0.838583,0.373440,-0.329720,-0.823697);
+ layer0+=w.x*vec4(0.334856,1.058380,-0.364609,-0.164248);
+ layer0+=w.y*vec4(0.207948,0.753310,-0.388867,-0.129908);
+ layer0+=w.z*vec4(0.058063,0.185924,0.221026,0.115558);
+ layer0+=w.w*vec4(0.272776,-0.223654,-0.256820,-0.329885);
+ residual+=dot(max(layer0,vec4(0)),vec4(-1.263774,0.638023,-1.065375,1.036595));
+ vec4 layer4=vec4(-0.402348,-0.153382,0.785719,-2.015455);
+ layer4+=u.x*vec4(-0.000000,0.645528,-0.473356,-0.197060);
+ layer4+=u.y*vec4(0.000000,1.262264,0.333497,-0.417419);
+ layer4+=u.z*vec4(-0.000000,-2.978785,5.262536,-0.543122);
+ layer4+=u.w*vec4(-0.000000,-3.233623,0.446085,-3.815013);
+ layer4+=v.x*vec4(-0.000000,1.203547,0.934455,-0.504171);
+ layer4+=v.y*vec4(-0.000000,0.045231,-0.316301,0.650895);
+ layer4+=v.z*vec4(0.000000,-0.138646,0.082096,-0.101627);
+ layer4+=v.w*vec4(0.000000,0.733349,-0.421753,0.351268);
+ layer4+=w.x*vec4(-0.000000,-0.107475,-0.406901,0.189408);
+ layer4+=w.y*vec4(0.000000,-0.058766,0.165152,0.009533);
+ layer4+=w.z*vec4(-0.000000,0.440091,-1.264063,0.024825);
+ layer4+=w.w*vec4(-0.000000,0.068375,-0.398784,0.191194);
+ residual+=dot(max(layer4,vec4(0)),vec4(-0.000000,0.627563,0.219691,1.204344));
+ vec4 layer8=vec4(-0.437314,0.157225,-0.118565,-0.162385);
+ layer8+=u.x*vec4(-0.086732,-1.349003,0.000000,0.000000);
+ layer8+=u.y*vec4(0.748574,-0.434559,0.000000,0.000000);
+ layer8+=u.z*vec4(4.215724,-1.345997,0.000000,-0.000000);
+ layer8+=u.w*vec4(-0.265054,-0.848645,0.000000,-0.000000);
+ layer8+=v.x*vec4(-1.282707,-0.093242,0.000000,0.000000);
+ layer8+=v.y*vec4(0.554199,0.449928,-0.000000,-0.000000);
+ layer8+=v.z*vec4(0.000362,0.230158,-0.000000,-0.000000);
+ layer8+=v.w*vec4(0.224616,0.434151,-0.000000,-0.000000);
+ layer8+=w.x*vec4(0.266012,-0.149484,-0.000000,-0.000000);
+ layer8+=w.y*vec4(-0.507689,-1.211071,-0.000000,-0.000000);
+ layer8+=w.z*vec4(0.658686,0.193283,-0.000000,0.000000);
+ layer8+=w.w*vec4(0.607170,0.859159,-0.000000,-0.000000);
+ residual+=dot(max(layer8,vec4(0)),vec4(-0.291582,0.246928,-0.000000,-0.000000));
+ float level=clamp(settings.x+settings.y,0.,1.);
+ mixWeight=smoothstep(1.,1.55,scale)*smoothstep(.014,.07,extent)*(1.-noise)*(1.-historyInfluence)*chromaGuard;
+ learned=clamp(residual*norm*.2,-.16,.16)*min(1.22,level*1.12+.16*settings.x);
+#endif
+ result+=mix(sharpen,learned+.12*sharpen,mixWeight);
+ float limit=(.003+span*.012)*(1.-clearEdge)+noise*.045+.035*extent*mixWeight;
  result=clamp(clamp(result,lo-limit,hi+limit),0.,1.);
- if(historyInfluence<.999&&settings.x>.001)result=mix(result,restoreChroma(t,l,axis,coherence,scale,result),smoothstep(0.,.3,settings.x)*(1.-historyInfluence));
  color=vec4(result,1.);
 }`
       let gl, program, sourceTexture, residualTexture, motionTexture, historyEnabled, context2d, rotator
@@ -776,7 +643,14 @@ void main(){
       }
       function renderer() {
         try {
-          initializeRenderer()
+          try {
+            initializeRenderer(true)
+          } catch (error) {
+            if (!gl || gl.isContextLost()) throw error
+            if (program) gl.deleteProgram(program)
+            console.warn('Using the standard edge filter.', error)
+            initializeRenderer(false)
+          }
         } catch (error) {
           if (gl) {
             if (program) gl.deleteProgram(program)
@@ -786,7 +660,7 @@ void main(){
           cpuRenderer(true)
         }
       }
-      function initializeRenderer() {
+      function initializeRenderer(neural) {
         gl = frame.getContext('webgl2', {
           alpha: false,
           antialias: false,
@@ -798,7 +672,7 @@ void main(){
         program = gl.createProgram()
         for (const [type, code] of [
           [gl.VERTEX_SHADER, vertex],
-          [gl.FRAGMENT_SHADER, fragment],
+          [gl.FRAGMENT_SHADER, neural ? fragment.replace('#version 300 es', '#version 300 es\n#define LOCAL_MODEL') : fragment],
         ]) {
           const shader = gl.createShader(type)
           gl.shaderSource(shader, code)
@@ -842,7 +716,7 @@ void main(){
         gl.disable(gl.DITHER)
         if (!sourceTexture || !residualTexture || !motionTexture || gl.getError() !== gl.NO_ERROR)
           throw Error('Graphics resource initialization failed.')
-        $('engine').textContent = 'WebGL 2'
+        $('engine').textContent = neural ? 'WebGL 2 · Local AI' : 'WebGL 2 · Adaptive'
       }
       function cpuRender(src, edge, detail, noise) {
         const w = frame.width,
@@ -852,21 +726,21 @@ void main(){
         c.drawImage(src, 0, 0, w, h)
         const img = c.getImageData(0, 0, w, h),
           pixels = img.data
-        if (cpuLuma?.length !== w * h) cpuLuma = new Float32Array(w * h)
+        if (cpuLuma?.length !== w * h) cpuLuma = new Uint16Array(w * h)
         const l = cpuLuma
         for (let i = 0, j = 0; i < l.length; i++, j += 4)
-          l[i] = pixels[j] * 0.213 + pixels[j + 1] * 0.715 + pixels[j + 2] * 0.072
+          l[i] = pixels[j] * 54 + pixels[j + 1] * 183 + pixels[j + 2] * 19
         const scale = w / (src.videoWidth || src.displayWidth || src.width),
           edgeGain = ((edge * 2.5) / (0.7 + edge)) * clamp(scale - 1, 0.45, 1),
           r = clamp(round(scale), 1, 6),
           s = r * w
         for (let y = r; y < h - r; y++)
           for (let i = y * w + r; i < (y + 1) * w - r; i++) {
-            const a = l[i - r],
-              b = l[i + r],
-              d = l[i - s],
-              e = l[i + s],
-              m = l[i]
+            const a = l[i - r] / 256,
+              b = l[i + r] / 256,
+              d = l[i - s] / 256,
+              e = l[i + s] / 256,
+              m = l[i] / 256
             const diff = m - (a + b + d + e) * 0.25,
               dx = Math.abs(a - b),
               dy = Math.abs(d - e)
@@ -1737,7 +1611,7 @@ void main(){
         const { columns, rows, forward, backward } = motion
         if (!forward || !backward) return
         const stride = width * 4
-        const best = (motion.occlusionScores ??= new Float32Array(width * height)).fill(0)
+        const best = (motion.occlusionScores ??= new Uint8Array(width * height)).fill(0)
         const color = new Float32Array(3), other = new Float32Array(3)
         function sample(src, x, y, out) {
           if (x < 0 || y < 0 || x >= width - 1 || y >= height - 1) return false
@@ -1774,8 +1648,8 @@ void main(){
               const margin = Math.min(sx - ox, ox + 7 - sx, sy - oy, oy + 7 - sy)
               const score = confidence * (1 - error / 64) * clamp((margin + 2) / 3, .1, 1)
               const p = y * width + x
-              if (score <= best[p] || score < .08) continue
-              best[p] = score
+              if (score * 255 <= best[p] || score < .08) continue
+              best[p] = round(score * 255)
               for (let c = 0; c < 3; c++) data[p * 4 + c] = color[c] + (other[c] - color[c]) * fraction
             }
           }
@@ -1784,15 +1658,137 @@ void main(){
         scatter(b, a, backward, forward, 1 - t)
       }
 
+      function localTranslation(a, b, width, height) {
+        const step = Math.max(1, Math.floor(Math.sqrt(width * height / 180000)))
+        let x0 = width, y0 = height, x1 = 0, y1 = 0, changed = 0
+        for (let y = 1; y < height - 1; y += step) {
+          for (let x = 1; x < width - 1; x += step) {
+            const i = y * width + x
+            if (Math.abs(a[i] - b[i]) < 25) continue
+            x0 = Math.min(x0, x)
+            y0 = Math.min(y0, y)
+            x1 = Math.max(x1, x)
+            y1 = Math.max(y1, y)
+            changed++
+          }
+          if (changed && (x1 - x0) * (y1 - y0) > width * height * .4) return null
+        }
+        if (changed < 24 || x1 - x0 < 5 || y1 - y0 < 5) return null
+        x0 = Math.max(1, x0 - step - 2)
+        x1 = Math.min(width - 2, x1 + step + 2)
+        y0 = Math.max(1, y0 - step - 2)
+        y1 = Math.min(height - 2, y1 + step + 2)
+        function contours(src, dst) {
+          const xs = new Float32Array(width), ys = new Float32Array(height), points = []
+          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+            const p = y * width + x
+
+            const gx = src[p + 1] - src[p - 1], gy = src[p + width] - src[p - width]
+            const edge = Math.max(Math.abs(gx), Math.abs(gy))
+            if (edge < 45) continue
+            const weight = edge * edge
+            xs[x] += weight
+            ys[y] += weight
+            if (Math.abs(src[p] - dst[p]) >= 20 && (x + y) % step === 0) points.push(p)
+          }
+          return { xs, ys, points }
+        }
+        const first = contours(a, b), second = contours(b, a)
+        if (Math.min(first.points.length, second.points.length) < 10) return null
+        function peaks(u, v, start, end) {
+          const reach = Math.min(96, end - start - 1), scores = []
+          for (let d = -reach; d <= reach; d++) {
+            let sum = 0
+            for (let i = Math.max(start, start - d); i <= Math.min(end, end - d); i++) sum += u[i] * v[i + d]
+            if (sum > 0) scores.push([d, sum])
+          }
+          const offsets = scores.sort((a, b) => b[1] - a[1]).slice(0, 8).map(entry => entry[0])
+          if (!offsets.includes(0)) offsets.push(0)
+          return offsets
+        }
+        function match(points, src, dst, dx, dy) {
+          const increment = Math.max(1, Math.floor(points.length / 240))
+          let score = 0, total = 0
+          for (let i = 0; i < points.length; i += increment) {
+            const p = points[i], q = p + dy * width + dx
+            const edgeX = src[p + 1] - src[p - 1], edgeY = src[p + width] - src[p - width]
+            const weight = edgeX * edgeX + edgeY * edgeY
+            total += weight
+            if (p % width + dx < 1 || p % width + dx >= width - 1 || q < width || q >= src.length - width) continue
+            const error = Math.abs(src[p] - dst[q]) + .5 * (Math.abs(edgeX - dst[q + 1] + dst[q - 1]) + Math.abs(edgeY - dst[q + width] + dst[q - width]))
+            score += weight * Math.max(0, 1 - error / 90)
+          }
+          return score / total
+        }
+        const horizontal = peaks(first.xs, second.xs, x0, x1)
+        const vertical = peaks(first.ys, second.ys, y0, y1)
+        let best = 0, runner = 0, motion
+        for (const dx of horizontal) for (const dy of vertical) {
+          if (!dx && !dy) continue
+          const score = Math.min(match(first.points, a, b, dx, dy), match(second.points, b, a, -dx, -dy))
+          if (score > best) {
+            runner = best
+            best = score
+            motion = { dx, dy, x0, x1, y0, y1 }
+          } else runner = Math.max(runner, score)
+        }
+        if (best < .6 || best - runner < .065) return null
+        return motion
+      }
+
+      function moveRegion(a, b, width, region, t, out) {
+        const { dx, dy, x0, x1, y0, y1 } = region
+        out.set(t < .5 ? a : b)
+        const u = Math.floor(t * dx), v = Math.floor(t * dy)
+        const fx = t * dx - u, fy = t * dy - v, shift = (dy * width + dx) * 4
+        const stride = width * 4
+        const offsets = [0, -4, -stride, -stride - 4]
+        const weights = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy]
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const p = (y * width + x) * 4
+          const changed = Math.abs(a[p] - b[p]) + Math.abs(a[p+1] - b[p+1]) + Math.abs(a[p+2] - b[p+2]) > 42
+          const background = (2*x - x0 - x1) * dx + (2*y - y0 - y1) * dy > 0 ? a : b
+          const center = p - (v * width + u) * 4
+          let red = 0, green = 0, blue = 0, coverage = 0
+          for (let i = 0; i < 4; i++) {
+            const weight = weights[i]
+            if (!weight) continue
+            const sx = x - u - (i & 1), sy = y - v - (i >> 1)
+            if (sx < x0 || sx > x1 || sy < y0 || sy > y1 || sx+dx < x0 || sx+dx > x1 || sy+dy < y0 || sy+dy > y1) continue
+            const l = center + offsets[i], r = l + shift
+            const error = Math.abs(a[l] - b[r]) + Math.abs(a[l+1] - b[r+1]) + Math.abs(a[l+2] - b[r+2])
+            if (error > 63) continue
+            if (!changed && Math.abs(a[l] - b[l]) + Math.abs(a[r] - b[r]) < 12 && Math.abs(a[l] - a[p]) < 54) continue
+            coverage += weight
+            red += (a[l] + (b[r] - a[l]) * t) * weight
+            green += (a[l+1] + (b[r+1] - a[l+1]) * t) * weight
+            blue += (a[l+2] + (b[r+2] - a[l+2]) * t) * weight
+          }
+          if (changed || coverage) {
+            const base = changed ? background : out
+            out[p] = red + (1 - coverage) * base[p]
+            out[p+1] = green + (1 - coverage) * base[p+1]
+            out[p+2] = blue + (1 - coverage) * base[p+2]
+          }
+        }
+      }
+
       function pairMotion(left, right) {
         const { width, height } = left.image
         if (width !== right.image.width || height !== right.image.height || right.time <= left.time || right.time - left.time > 125000)
           return null
-        const a = left.image.data,
-          b = right.image.data
-        if (identicalPixels(a, b)) return null
-        const ay = (left.y ??= luminance(a))
-        const by = (right.y ??= luminance(b))
+        const ay = (left.y ??= luminance(left.image.data))
+        const by = (right.y ??= luminance(right.image.data))
+        if (identicalPixels(ay, by)) return null
+        const stride = Math.max(1, Math.floor(ay.length / 1531))
+        let mismatches = 0, samples = 0
+        for (let i = 0; i < ay.length; i += stride) {
+          samples++
+          if (Math.abs(ay[i] - by[i]) > 55) mismatches++
+        }
+        if (mismatches > samples * .85) return null
+        const region = localTranslation(ay, by, width, height)
+        if (region) return { region }
         const pan = coherentPan(ay, by, width, height)
         if (pan?.ambiguous) return { ambiguous: true }
         if (pan) return { pan }
@@ -1833,10 +1829,8 @@ void main(){
           const reverseY = round(backward.vectors[j] / width)
           const reverseX = backward.vectors[j] - reverseY * width
           if (!backward.weights[j] || Math.abs(u + reverseX) + Math.abs(v + reverseY) > 2) continue
-          const p = (y * width + x) * 4,
-            q = p + forward.vectors[i] * 4
-          const error = Math.abs(a[p] - b[q]) + Math.abs(a[p + 1] - b[q + 1]) + Math.abs(a[p + 2] - b[q + 2])
-          if (error > 90) changed++
+          const p = y * width + x
+          if (Math.abs(ay[p] - by[p + forward.vectors[i]]) > 30) changed++
           dx[i] = u
           dy[i] = v
           usable[i] = 1
@@ -1848,7 +1842,7 @@ void main(){
       }
 
       function motionWorkerSource() {
-        const functions = [identicalPixels, luminance, halfLuma, pyramidGuide, motionField, cubicWeights, coherentPan, pairMotion]
+        const functions = [identicalPixels, luminance, halfLuma, pyramidGuide, motionField, cubicWeights, coherentPan, localTranslation, pairMotion]
         return [
           'const round = Math.round;',
           ...functions.map(fn => fn.toString()),
@@ -1918,7 +1912,7 @@ void main(){
           if (closed || pending) return Promise.reject(Error('Motion worker unavailable.'))
           check()
           const pack = ({ image, time }) => ({
-            time, image: { width: image.width, height: image.height, data: image.data.slice() }
+            time, image: { width: image.width, height: image.height }, y: luminance(image.data)
           })
           return new Promise((resolve, reject) => {
             const id = ++sequence
@@ -1928,7 +1922,7 @@ void main(){
             try {
               const reused = left === cachedFrame
               const a = reused ? null : pack(left), b = pack(right)
-              const transfer = a ? [a.image.data.buffer, b.image.data.buffer] : [b.image.data.buffer]
+              const transfer = a ? [a.y.buffer, b.y.buffer] : [b.y.buffer]
               worker.postMessage({ id, left: a, right: b, previousId: reused ? cachedId : 0 }, transfer)
             } catch (error) {
               dispose(error)
@@ -1950,14 +1944,15 @@ void main(){
           data.set(t < .5 ? a : b)
           return
         }
+        if (motion.region) return moveRegion(a, b, width, motion.region, t, data)
         if (motion.pan) {
           panFrame(a,b,width,height,motion.pan.dx,motion.pan.dy,t,data)
           return
         }
         const { dx, dy, usable, columns, rows } = motion
         const nearest = t < 0.5 ? a : b
-        const priority = new Float32Array(dx.length)
-        const projected = new Int32Array(dx.length).fill(-1)
+        const priority = (motion.priority ??= new Float32Array(dx.length)).fill(0)
+        const projected = (motion.projected ??= new Int32Array(dx.length)).fill(-1)
         for (let i = 0; i < dx.length; i++) {
           if (!usable[i]) continue
           const x = (i % columns) + (t * dx[i]) / 8,
@@ -2032,9 +2027,14 @@ void main(){
         }
         const process = sourceProcessor(amount, temporal, usesTemporalDetail(p))
         if (!p.smooth) {
-          for await (const { src, time } of pictures(p)) {
+          let processed
+          for await (const { src, time, repeat } of pictures(p)) {
             check()
-            const processed = process(src, time)
+            if (repeat && processed) {
+              yield { src: processed.canvas, time, repeat }
+              continue
+            }
+            processed = process(src, time)
             yield { src: processed.canvas, time, reconstruction: processed.reconstruction }
           }
           return
@@ -2043,12 +2043,12 @@ void main(){
           ...p,
           native: !!tracks?.vide,
           fps: p.sourceRate,
-          schedule: tracks?.vide ? presentationSchedule(tracks.vide, p.duration) : null,
-          count: tracks?.vide ? presentationSchedule(tracks.vide, p.duration).times.length : constantFrameCount(p.duration, p.sourceRate),
+          duration: p.sourceDuration,
+          count: p.schedule?.times.length ?? constantFrameCount(p.sourceDuration, p.sourceRate),
         }
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d', { alpha: false })
-        let left,
+        let left, previousImage,
           image,
           index = 0,
           panRenderer,
@@ -2072,7 +2072,7 @@ void main(){
                 check()
                 const time = timestamp()
                 const t = clamp((time - left.time) / (right.time - left.time), 0, 1)
-                if (t > .001 && field === undefined) {
+                if (t > .001 && t < .999 && field === undefined) {
                   if (!motionAttempted) {
                     motionAttempted = true
                     motionWorker = createMotionWorker()
@@ -2110,15 +2110,15 @@ void main(){
                     }
                   }
                 }
-                if (!result) {
-                  if (field?.ambiguous) ctx.putImageData(t < .5 ? left.image : right.image, 0, 0)
-                  else if (field) {
-                    intermediate(left, right, field, t, image)
-                    ctx.putImageData(image, 0, 0)
-                  } else ctx.putImageData(t >= .999 ? right.image : left.image, 0, 0)
-                  result = canvas
+                const estimated = t > .001 && t < .999 && field && !field.ambiguous
+                const original = estimated ? null : t >= .999 || (field?.ambiguous && t >= .5) ? right.image : left.image
+                const repeat = !!original && original === previousImage
+                if (!result && !repeat) {
+                  if (estimated) intermediate(left, right, field, t, image)
+                  ctx.putImageData(original || image, 0, 0)
                 }
-                yield { src: result, time, motionKind: t <= .001 || t >= .999 ? 'source' : field && !field.ambiguous ? 'estimated' : 'held' }
+                previousImage = original
+                yield { src: result || canvas, time, repeat, motionKind: t <= .001 || t >= .999 ? 'source' : estimated ? 'estimated' : 'held' }
                 index++
               }
             }
@@ -2126,7 +2126,8 @@ void main(){
           }
           while (left && index < p.count) {
             check()
-            yield { src: left.canvas, time: timestamp(), motionKind: Math.abs(timestamp() - left.time) <= 1 ? 'source' : 'held' }
+            yield { src: left.canvas, time: timestamp(), repeat: previousImage === left.image, motionKind: Math.abs(timestamp() - left.time) <= 1 ? 'source' : 'held' }
+            previousImage = left.image
             index++
           }
         } finally {
@@ -2136,180 +2137,16 @@ void main(){
       }
 
       let restorePreview, previewStrength
-      const projectionResidual = `#version 300 es
-precision highp float;
-precision highp int;
-uniform sampler2D source;
-uniform sampler2D reconstructed;
-uniform int factor;
-uniform float amount;
-out vec4 color;
-void main(){
- ivec2 p=ivec2(gl_FragCoord.xy),size=textureSize(source,0);
- if(any(greaterThanEqual(p,size))||any(notEqual(textureSize(reconstructed,0),size*factor))){
-  color=vec4(vec3(128./255.),1.);
-  return;
- }
- vec3 original=texelFetch(source,p,0).rgb,mean=vec3(0),gradient=vec3(0);
- for(int j=0;j<4;j++)for(int i=0;i<4;i++){
-  if(i>=factor||j>=factor)continue;
-  ivec2 q=p*factor+ivec2(i,j);
-  q.y=size.y*factor-1-q.y;
-  mean+=texelFetch(reconstructed,q,0).rgb;
- }
- mean/=float(factor*factor);
- for(int k=0;k<4;k++){
-  ivec2 offset=k==0?ivec2(-1,0):k==1?ivec2(1,0):k==2?ivec2(0,-1):ivec2(0,1);
-  gradient=max(gradient,abs(original-texelFetch(source,clamp(p+offset,ivec2(0),size-1),0).rgb));
- }
- float edge=max(gradient.r,max(gradient.g,gradient.b));
- float gate=1.-clamp((edge-.06)/.22,0.,1.);
- vec3 residual=clamp(original-mean,vec3(-.06),vec3(.06))*gate*amount;
- color=vec4((128.+residual*2000.)/255.,1.);
-}`
-      const projectionApply = `#version 300 es
-precision highp float;
-precision highp int;
-uniform sampler2D reconstructed;
-uniform sampler2D correction;
-out vec4 color;
-void main(){
- ivec2 p=ivec2(gl_FragCoord.xy);
- vec2 size=vec2(textureSize(reconstructed,0));
- vec2 uv=vec2(gl_FragCoord.x,size.y-gl_FragCoord.y)/size;
- vec3 residual=(texture(correction,uv).rgb*255.-128.)*.0005;
- color=vec4(clamp(texelFetch(reconstructed,p,0).rgb+.8*residual,0.,1.),1.);
-}`
-
-      let backProjector, projectionUnavailable = false
-      function createBackProjector(gpu) {
-        const programs = [], textures = []
-        let framebuffer, dimensions = ''
-        function dispose() {
-          for (const p of programs) gpu.deleteProgram(p)
-          for (const t of textures) gpu.deleteTexture(t)
-          if (framebuffer) gpu.deleteFramebuffer(framebuffer)
-        }
-        function compile(fragmentCode) {
-          const p = gpu.createProgram()
-          if (!p) throw Error('Projection program unavailable.')
-          programs.push(p)
-          for (const [type, code] of [[gpu.VERTEX_SHADER, vertex], [gpu.FRAGMENT_SHADER, fragmentCode]]) {
-            const shader = gpu.createShader(type)
-            if (!shader) throw Error('Projection shader unavailable.')
-            try {
-              gpu.shaderSource(shader, code)
-              gpu.compileShader(shader)
-              if (!gpu.getShaderParameter(shader, gpu.COMPILE_STATUS))
-                throw Error(gpu.getShaderInfoLog(shader) || 'Projection shader failed.')
-              gpu.attachShader(p, shader)
-            } finally {
-              gpu.deleteShader(shader)
-            }
+      function render(src = original, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100), reconstruction = null) {
+        if (src === original) {
+          if (original.width !== video.videoWidth || original.height !== video.videoHeight) {
+            original.width = video.videoWidth
+            original.height = video.videoHeight
           }
-          gpu.linkProgram(p)
-          if (!gpu.getProgramParameter(p, gpu.LINK_STATUS)) throw Error('Projection program failed.')
-          return p
+          reference.drawImage(video, 0, 0)
         }
-        try {
-          const residual = compile(projectionResidual), apply = compile(projectionApply)
-          for (const unit of [3, 4]) {
-            const texture = gpu.createTexture()
-            if (!texture) throw Error('Projection texture unavailable.')
-            textures.push(texture)
-            gpu.activeTexture(gpu.TEXTURE0 + unit)
-            gpu.bindTexture(gpu.TEXTURE_2D, texture)
-            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_MIN_FILTER, unit === 4 ? gpu.LINEAR : gpu.NEAREST)
-            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_MAG_FILTER, unit === 4 ? gpu.LINEAR : gpu.NEAREST)
-            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_WRAP_S, gpu.CLAMP_TO_EDGE)
-            gpu.texParameteri(gpu.TEXTURE_2D, gpu.TEXTURE_WRAP_T, gpu.CLAMP_TO_EDGE)
-          }
-          framebuffer = gpu.createFramebuffer()
-          if (!framebuffer) throw Error('Projection framebuffer unavailable.')
-          gpu.useProgram(residual)
-          gpu.uniform1i(gpu.getUniformLocation(residual, 'source'), 0)
-          gpu.uniform1i(gpu.getUniformLocation(residual, 'reconstructed'), 3)
-          const factorUniform = gpu.getUniformLocation(residual, 'factor')
-          const amountUniform = gpu.getUniformLocation(residual, 'amount')
-          gpu.useProgram(apply)
-          gpu.uniform1i(gpu.getUniformLocation(apply, 'reconstructed'), 3)
-          gpu.uniform1i(gpu.getUniformLocation(apply, 'correction'), 4)
-          if (gpu.getError() !== gpu.NO_ERROR) throw Error('Projection setup failed.')
-          function draw(w, h, factor, amount) {
-            const W = w * factor, H = h * factor, key = W + 'x' + H + '/' + factor
-            if (dimensions !== key) {
-              for (let i = 0; i < 2; i++) {
-                gpu.activeTexture(gpu.TEXTURE0 + 3 + i)
-                gpu.bindTexture(gpu.TEXTURE_2D, textures[i])
-                gpu.texImage2D(gpu.TEXTURE_2D, 0, gpu.RGBA8, i ? w : W, i ? h : H, 0, gpu.RGBA, gpu.UNSIGNED_BYTE, null)
-              }
-              gpu.bindFramebuffer(gpu.FRAMEBUFFER, framebuffer)
-              gpu.framebufferTexture2D(gpu.FRAMEBUFFER, gpu.COLOR_ATTACHMENT0, gpu.TEXTURE_2D, textures[1], 0)
-              if (gpu.checkFramebufferStatus(gpu.FRAMEBUFFER) !== gpu.FRAMEBUFFER_COMPLETE)
-                throw Error('Projection framebuffer incomplete.')
-              gpu.bindFramebuffer(gpu.FRAMEBUFFER, null)
-              dimensions = key
-            }
-            for (let pass = 0; pass < 2; pass++) {
-              gpu.bindFramebuffer(gpu.FRAMEBUFFER, null)
-              gpu.activeTexture(gpu.TEXTURE3)
-              gpu.bindTexture(gpu.TEXTURE_2D, textures[0])
-              gpu.copyTexSubImage2D(gpu.TEXTURE_2D, 0, 0, 0, 0, 0, W, H)
-              gpu.bindFramebuffer(gpu.FRAMEBUFFER, framebuffer)
-              gpu.viewport(0, 0, w, h)
-              gpu.useProgram(residual)
-              gpu.uniform1i(factorUniform, factor)
-              gpu.uniform1f(amountUniform, amount)
-              gpu.drawArrays(gpu.TRIANGLES, 0, 3)
-              gpu.bindFramebuffer(gpu.FRAMEBUFFER, null)
-              gpu.viewport(0, 0, W, H)
-              gpu.useProgram(apply)
-              gpu.drawArrays(gpu.TRIANGLES, 0, 3)
-              if (gpu.getError() !== gpu.NO_ERROR || gpu.isContextLost()) throw Error('Projection rendering failed.')
-            }
-          }
-          return { draw, dispose }
-        } catch (error) {
-          dispose()
-          throw error
-        }
-      }
-
-      function refineProjection(src, controls, temporalDetailMode) {
-        if (projectionUnavailable || temporalDetailMode) return
-        const w = src.videoWidth || src.displayWidth || src.width
-        const h = src.videoHeight || src.displayHeight || src.height
-        if (!w || !h || (src.visibleRect && (src.visibleRect.width !== w || src.visibleRect.height !== h))) return
-        const factor = frame.width / w
-        if (!Number.isInteger(factor) || factor < 2 || factor > 4 || frame.height !== h * factor) return
-        const amount = 1 - clamp(controls[2], 0, 1)
-        if (amount < .01) return
-        let failed = false
-        try {
-          backProjector ??= createBackProjector(gl)
-          backProjector.draw(w, h, factor, amount)
-        } catch (error) {
-          failed = true
-          projectionUnavailable = true
-          backProjector?.dispose()
-          backProjector = null
-          console.warn('Back-projection disabled:', error)
-        } finally {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-          gl.useProgram(program)
-          gl.activeTexture(gl.TEXTURE0)
-          gl.viewport(0, 0, frame.width, frame.height)
-        }
-        if (failed && !gl.isContextLost()) {
-          for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++) {}
-          gl.drawArrays(gl.TRIANGLES, 0, 3)
-          if (gl.getError() !== gl.NO_ERROR) throw Error('The graphics device could not process this frame.')
-        }
-      }
-
-      function render(src = video, controls = ['edge', 'detail', 'noise'].map((id) => $(id).value / 100), reconstruction = null, temporalDetailMode = false) {
         const strength = $('compression').value / 100
-        if (src === video && strength) {
+        if (src === original && strength) {
           if (strength !== previewStrength) {
             restorePreview = sourceProcessor(strength)
             previewStrength = strength
@@ -2356,7 +2193,6 @@ void main(){
         gl.uniform3f(settingsUniform, ...controls)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         if (gl.getError() !== gl.NO_ERROR) throw Error('The graphics device could not process this frame.')
-        refineProjection(src, controls, temporalDetailMode || !!reconstruction)
       }
       const bytes = (...a) => Uint8Array.of(...a),
         str = (s) => new TextEncoder().encode(s),
@@ -2589,7 +2425,7 @@ void main(){
       }
 
       const matrix = concat(u32(65536), zero(12), u32(65536), zero(12), u32(1073741824))
-      const movieHz = 1000
+      const movieHz = 24000
       function tableBytes(rows, columns) {
         const b = zero(rows.length * columns * 4),
           view = new DataView(b.buffer)
@@ -2767,7 +2603,8 @@ void main(){
         }
       }
       class MP4 {
-        constructor(out, audio, duration) {
+        constructor(out, audio, duration, fixedRate) {
+          this.fixedRate = fixedRate
           this.out = out
           this.audio = audio
           this.index = 0
@@ -2810,8 +2647,12 @@ void main(){
         async finish() {
           await this.audioUntil(this.duration / 1e6)
           if (!this.track.desc) throw Error('Missing H.264 configuration. Try WebM.')
-          videoTiming(this.track.samples, this.duration)
-          const len = Math.max(1, round(this.duration / 1000))
+          if (Number.isInteger(this.fixedRate) && this.fixedRate > 0) {
+            this.track.scale = this.fixedRate * 1000
+            for (const sample of this.track.samples) sample.time = round(sample.time * this.fixedRate / 1e6) * 1000
+            videoTiming(this.track.samples, this.track.samples.length * 1000)
+          } else videoTiming(this.track.samples, this.duration)
+          const len = Math.max(1, round(this.duration * movieHz / 1e6))
           const mv = full(
             'mvhd',
             0,
@@ -3042,7 +2883,7 @@ void main(){
         panY = 0,
         drag,
         previewID = 0
-      const rate = () => +$('rate').value || tracks?.vide?.fps || tracks?.nominal || 30
+      const rate = () => Math.min(60, +$('rate').value || tracks?.vide?.fps || tracks?.nominal || 30)
       const formatSize = (n) =>
         n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : Math.max(0.1, n / 1e6).toFixed(1) + ' MB'
       function clock(t) {
@@ -3178,6 +3019,18 @@ void main(){
 
       async function* pictures(p) {
         const t = tracks?.vide
+        if (!p.native && t && p.schedule) {
+          let index = 0, sample = 0
+          for await (const { src } of pictures({ ...p, duration: p.sourceDuration, native: true })) {
+            const until = p.schedule.times[++sample] ?? Infinity
+            let repeat = false
+            while (index < p.count && round(index * 1e6 / p.fps) < until) {
+              yield { src, time: round(index++ * 1e6 / p.fps), repeat }
+              repeat = true
+            }
+          }
+          return
+        }
         if (p.native) {
           const schedule = p.schedule || presentationSchedule(t, p.duration)
           const times = schedule.times
@@ -3235,21 +3088,22 @@ void main(){
           if (!window.VideoEncoder || !window.VideoFrame)
             throw Error('4K export needs WebCodecs. Open this file in a current desktop browser.')
           const fps = rate(),
-            native = !+$('rate').value && !!tracks?.vide
+            native = !+$('rate').value && !!tracks?.vide && tracks.vide.fps <= 60
           const detected = tracks?.vide?.fps || tracks?.nominal || 0
           const { sourceRate, canSmooth, smooth, assumed } = frameRateMode(fps, +$('rate').value, detected, $('smooth').checked)
           $('smoothRow').hidden = $('smoothHelp').hidden = !canSmooth
           $('smoothHelp').textContent = assumed
             ? 'Source rate unknown. Enable only for approximately 30 fps footage. Preview uses source timing.'
             : 'Estimates motion during export. The preview plays the source timing.'
-          const duration = round(
-            (native
+          const sourceDuration = round(
+            (tracks?.vide
               ? Math.min(video.duration, tracks.vide.presentationDuration ?? ((tracks.vide.duration - tracks.vide.skip) / tracks.vide.scale + tracks.vide.delay))
               : video.duration) * 1e6,
           )
-          if (duration <= 0 || !Number.isSafeInteger(duration)) throw Error('Invalid source duration.')
-          const schedule = native ? presentationSchedule(tracks.vide, duration) : null
-          const count = native ? schedule.times.length : constantFrameCount(duration, fps)
+          if (sourceDuration <= 0 || !Number.isSafeInteger(sourceDuration)) throw Error('Invalid source duration.')
+          const schedule = tracks?.vide ? presentationSchedule(tracks.vide, sourceDuration) : null
+          const count = native ? schedule.times.length : Math.max(1, round(sourceDuration * fps / 1e6))
+          const duration = native ? sourceDuration : round(count * 1e6 / fps)
           const sound = $('sound').checked && !$('sound').disabled
           const copy = tracks?.soun?.codec === 'mp4a' && child(tracks.soun.desc.subarray(44), 'esds')
           const bitrate = videoBitrate(+$('quality').value, fullWidth, fullHeight, fps)
@@ -3270,7 +3124,7 @@ void main(){
                 if (format === 'mp4') config.avc = { format: 'avc' }
                 try {
                   if (!(await VideoEncoder.isConfigSupported(config)).supported) continue
-                  chosen = { format, config, duration, count, fps, native, sound, smooth, sourceRate, schedule }
+                  chosen = { format, config, duration, sourceDuration, count, fps, native, sound, smooth, sourceRate, schedule }
                   break
                 } catch {}
               }
@@ -3335,7 +3189,7 @@ void main(){
           const out = new Output(stream)
           $('phase').textContent = 'Preparing audio'
           const a = p.sound ? (p.format === 'mp4' ? tracks.soun : await opus()) : null
-          const writer = p.format === 'mp4' ? new MP4(out, a, p.duration) : new WebM(out, a, p.duration, p.fps)
+          const writer = p.format === 'mp4' ? new MP4(out, a, p.duration, p.native ? 0 : p.fps) : new WebM(out, a, p.duration, p.fps)
           await writer.begin()
           const packets = []
           let written = 0
@@ -3370,9 +3224,8 @@ void main(){
             lastUI = 0
           const started = performance.now()
           $('phase').textContent = exportSpec(fullWidth, fullHeight, p.fps)
-          const temporalDetailMode = usesTemporalDetail(p)
           let estimated = 0, held = 0
-          for await (const { src, time, reconstruction, motionKind } of exportFrames(p)) {
+          for await (const { src, time, reconstruction, motionKind, repeat } of exportFrames(p)) {
             check()
             if (finishEarly) break
             if (failure) throw failure
@@ -3384,7 +3237,7 @@ void main(){
             await drain()
             check()
             if (finishEarly) break
-            render(src, undefined, reconstruction, temporalDetailMode)
+            if (!repeat || !index) render(src, undefined, reconstruction)
             if (!Number.isSafeInteger(time) || time < 0 || time >= p.duration || time <= lastTime)
               throw Error('Invalid source frame timestamp.')
             lastTime = time
@@ -3484,6 +3337,7 @@ void main(){
         $('comparison').hidden = !show
         $('mask').style.clipPath = 'inset(0 0 0 ' + (show ? pos : 0) + '%)'
         document.querySelector('.tag').hidden = pos * view.clientWidth < 7600
+        $('split').setAttribute('aria-valuetext', pos + '% source, ' + Number((100 - pos).toFixed(1)) + '% enhanced')
         document.querySelector('.tag.right').hidden = (100 - pos) * view.clientWidth < 5000
       }
       function layout() {
@@ -3523,13 +3377,16 @@ void main(){
             : 1
         const w = round(fullWidth * scale),
           h = round(fullHeight * scale)
+        const label = document.querySelector('.tag.right')
+        const title = scale === 1 ? '4K' : 'Preview'
+        if (label.textContent !== title) label.textContent = title
         if (frame.width !== w || frame.height !== h) {
           frame.width = w
           frame.height = h
         }
       }
       function preview() {
-        if (!busy && !view.hidden && video.readyState >= 2) {
+        if (!busy && !view.hidden && !video.seeking && video.readyState >= 2) {
           try {
             previewSize(!video.paused)
             render()
@@ -3540,15 +3397,30 @@ void main(){
           }
         }
       }
-      let previousTime = -1
-      function loop() {
-        if (!video.paused && !busy) {
-          if (video.currentTime !== previousTime) {
-            preview()
-            previousTime = video.currentTime
-          }
-          previewID = requestAnimationFrame(loop)
+      let lastPreviewFrame = -1, scheduledPreview = 0
+      function queuePreview() {
+        if (scheduledPreview) return
+        scheduledPreview = requestAnimationFrame(() => {
+          scheduledPreview = 0
+          preview()
+        })
+      }
+      function stopPreview() {
+        if (video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(previewID)
+        else cancelAnimationFrame(previewID)
+        cancelAnimationFrame(scheduledPreview)
+        scheduledPreview = previewID = 0
+        lastPreviewFrame = -1
+      }
+      function loop(now, metadata) {
+        if (busy || video.paused) return
+        const id = metadata?.presentedFrames ?? video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime
+        if (id !== lastPreviewFrame) {
+          lastPreviewFrame = id
+          preview()
         }
+        if (video.paused) return
+        previewID = video.requestVideoFrameCallback ? video.requestVideoFrameCallback(loop) : requestAnimationFrame(loop)
       }
       async function openFile(next) {
         if (!next || busy) return
@@ -3605,7 +3477,7 @@ void main(){
           $('sound').disabled = tracks?.silent === true || (!!tracks?.vide && !tracks.soun && !tracks.otherSound)
           $('sound').checked = !$('sound').disabled
           $('smooth').checked = !!(tracks?.vide?.fps || tracks?.nominal)
-          $('rate').options[0].textContent = tracks?.vide
+          $('rate').options[0].textContent = (tracks?.vide?.fps || tracks?.nominal) > 60 ? 'Source (60 max)' : tracks?.vide
             ? 'Source (' + Number(tracks.vide.fps.toFixed(3)) + ')'
             : tracks?.nominal
               ? 'Nominal (' + Number(tracks.nominal.toFixed(3)) + ')'
@@ -3730,20 +3602,23 @@ void main(){
       video.onplay = () => {
         $('play').innerHTML = icon('pause')
         $('play').ariaLabel = 'Pause'
-        cancelAnimationFrame(previewID)
+        stopPreview()
         loop()
       }
       video.onpause = () => {
         $('play').innerHTML = icon('play')
         $('play').ariaLabel = 'Play'
-        cancelAnimationFrame(previewID)
-        if (!video.seeking) preview()
+        stopPreview()
+        if (!video.seeking && !busy) queuePreview()
       }
-      video.onseeked = preview
+      video.onseeked = () => {
+        if (!busy) queuePreview()
+      }
       $('seek').oninput = (e) => {
         video.pause()
-        video.currentTime = +e.target.value
-        updateTime(+e.target.value)
+        const target = +e.target.value
+        video.currentTime = Math.min(target, Math.max(0, video.duration - .00001))
+        updateTime(target)
       }
       $('split').oninput = compareView
       $('compare').onclick = () => {
@@ -3756,20 +3631,39 @@ void main(){
         $('zoom').setAttribute('aria-pressed', zoom)
         panX = panY = 0
         layout()
+        if (!video.paused) queuePreview()
+      }
+      function moveDivider(x) {
+        const bounds = view.getBoundingClientRect()
+        $('split').value = clamp(100 * (x - bounds.left) / bounds.width, 0, 100)
+        compareView()
       }
       view.onpointerdown = (e) => {
-        if (!zoom || e.target === $('split')) return
+        if (busy || drag || !e.isPrimary || e.button !== 0) return
+        const bounds = view.getBoundingClientRect()
+        const distance = e.clientX - bounds.left - bounds.width * $('split').value / 100
+        const split = !$('comparison').hidden && (!zoom || Math.abs(distance) <= 22)
+        if (!split && !zoom) return
+        e.preventDefault()
         view.setPointerCapture(e.pointerId)
-        drag = [e.clientX - panX, e.clientY - panY]
+        drag = { id: e.pointerId, split, x: e.clientX - panX, y: e.clientY - panY }
+        if (split) {
+          $('split').focus({ preventScroll: true })
+          moveDivider(e.clientX)
+        }
       }
       view.onpointermove = (e) => {
-        if (drag) {
-          panX = e.clientX - drag[0]
-          panY = e.clientY - drag[1]
+        if (drag?.id !== e.pointerId || busy) return
+        if (drag.split) moveDivider(e.clientX)
+        else {
+          panX = e.clientX - drag.x
+          panY = e.clientY - drag.y
           layout()
         }
       }
-      view.onlostpointercapture = () => (drag = null)
+      view.onpointerup = view.onpointercancel = view.onlostpointercapture = (e) => {
+        if (drag?.id === e.pointerId) drag = null
+      }
       $('snap').onclick = () => {
         video.pause()
         preview()
@@ -3789,7 +3683,7 @@ void main(){
           paint(input)
           clearSave()
           note('')
-          preview()
+          queuePreview()
         }
       }
       $('reset').onclick = () => {
